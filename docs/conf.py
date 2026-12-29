@@ -542,6 +542,7 @@ html_theme_options = {
     # The word in the bar at the top, in both themes.
     "light_logo": "_static/vassi_text.svg",
     "dark_logo": "_static/vassi_text.svg",
+    "github_url": "https://github.com/pnuehrenberg/vassi",
 }
 
 html_favicon = "_static/vassi_logo_light.svg"
