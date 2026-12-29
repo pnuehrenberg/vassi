@@ -102,3 +102,7 @@ This is the reviewed preprint of November 2025, and it is not revised yet.
      month   = nov,
      doi     = {10.7554/eLife.108329.1},
    }
+
+`Video 1 of the preprint <https://datashare.mpcdf.mpg.de/s/P1aLCTkYK5AKvKX>`__ shows the
+interactive validation tool of an earlier version of vassi. The present tool is described
+in :doc:`guides/reviewing_observations`.
