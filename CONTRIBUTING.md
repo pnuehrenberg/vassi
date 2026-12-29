@@ -4,8 +4,8 @@
 
 Open an [issue](https://github.com/pnuehrenberg/vassi/issues). For an error, include
 
-- the line for vassi in the output of `pip freeze`, which contains the commit, or the
-  output of `git rev-parse HEAD` if you installed vassi from a clone,
+- the line for vassi in the output of `pip freeze`, or the output of `git rev-parse HEAD`
+  if you installed vassi from a clone,
 - the version of Python and your operating system,
 - a short script that shows the error,
 - the complete error message.

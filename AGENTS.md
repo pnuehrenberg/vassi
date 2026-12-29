@@ -73,6 +73,11 @@ files. Commit these changes too.
 5. Commit one change at a time. The message is a plain English sentence in the present
    tense, without a prefix such as `fix:`. Example: "Declare scipy as a dependency".
 
+To release a version, set it in `pyproject.toml` and `Cargo.toml`, run `just ci`, commit the
+two lock files too, and push. Then publish a release on GitHub with the tag `v<version>`.
+`.github/workflows/publish.yml` builds the source package. The owner tests the package from
+the page of the run, and approves its upload to PyPI.
+
 ## Traps
 
 - Run Rust tests of the bindings with `just test-rust`. `cargo test --features python` does

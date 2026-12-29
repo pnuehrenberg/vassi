@@ -66,11 +66,10 @@ first frame of each video.
 
 ## Installation
 
-The review interface needs more packages. If you installed vassi from source, build the
-interface with the commands on the
-[installation page](https://vassi.readthedocs.io/en/latest/installation.html#build-of-the-review-interface),
-which also install these packages. Otherwise, `pip install "vassi[review]"` installs them
-together with vassi.
+The review interface needs more packages, which `pip install "vassi[review]"` installs. If
+you installed vassi from its repository on GitHub, build the interface instead. The
+[installation page](https://vassi.readthedocs.io/en/latest/installation.html#build-of-the-review-interface)
+has the commands, which also install the packages.
 
 In JupyterLab, the environment that starts JupyterLab also needs `jupyter-server-proxy`.
 Install it there with `pip install jupyter-server-proxy`, and restart JupyterLab.
@@ -253,8 +252,7 @@ and the others are not drawn. Pass the file to see all of them.
 - **`TypeError: MultiTargetDataset given for tracks`.** Pass the file with the tracks, and
   one table for each behavior (see "Individuals and several targets").
 - **`FileNotFoundError: the review interface is not built`.** vassi was installed from
-  its source code without the interface. The message contains the commands that build
-  it.
+  its repository without the interface. The message contains the commands that build it.
 - **`The review interface cannot be loaded` in place of the table.** The kernel has
   ended, or JupyterLab does not have `jupyter-server-proxy`. Run the cell again, or
   install the package and restart JupyterLab.

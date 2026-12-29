@@ -15,15 +15,14 @@ reference.
 
 ## Installation
 
-vassi is not on PyPI yet, and is installed from source for now. It needs a computer with
-Linux and a processor from Intel or AMD. It was not tested on macOS or Windows. Your computer
-compiles vassi, and needs Rust, LLVM 22 and a C compiler for it. conda installs them without
-administrator rights:
+vassi needs a computer with Linux and a processor from Intel or AMD. It was not tested on
+macOS or Windows. Your computer compiles vassi, and needs Rust, LLVM 22 and a C compiler for
+it. conda installs them without administrator rights:
 
 ```bash
-conda create -n vassi --override-channels -c conda-forge python=3.12 rust "llvmdev=22.*" c-compiler binutils git
+conda create -n vassi --override-channels -c conda-forge python=3.12 rust "llvmdev=22.*" c-compiler binutils
 conda activate vassi
-pip install git+https://github.com/pnuehrenberg/vassi.git
+pip install vassi
 pip install scikit-learn
 ```
 
@@ -117,7 +116,7 @@ Nührenberg Paul, Bose Aneesh PH, Jordan Alex (2025). vassi – verifiable, auto
 of social interactions in animal groups. *eLife* 14:RP108329.
 https://doi.org/10.7554/eLife.108329.1
 
-This is the reviewed preprint, and it is not revised yet.
+This is the reviewed preprint of November 2025, and it is not revised yet.
 
 ```bibtex
 @article{nuehrenberg2025vassi,

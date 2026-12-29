@@ -41,7 +41,8 @@ transparent shapes show both animals at earlier timestamps.
 Run an example
 --------------
 
-Activate the environment in which vassi is installed, and run:
+Activate the environment in which vassi is installed. If the command ``git`` is missing, run
+``conda install -c conda-forge git`` or ``sudo apt install git``. Then run:
 
 .. code-block:: bash
 

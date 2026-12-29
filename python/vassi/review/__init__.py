@@ -2,8 +2,8 @@
 
 Note:
     This module needs the packages of the extra ``review`` of vassi. Install them
-    with ``pip install "vassi[review]"``. If you installed vassi from source, also
-    build the interface, as the guide
+    with ``pip install "vassi[review]"``. If you installed vassi from its repository
+    on GitHub, also build the interface, as the guide
     :doc:`reviewing_observations </guides/reviewing_observations>` describes.
 """
 

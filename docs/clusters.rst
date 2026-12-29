@@ -12,15 +12,15 @@ the login node, in your home folder.
 Installation on the login node
 ------------------------------
 
-vassi is not on :ref:`PyPI <install-from-pypi>` yet. For now, install it from source, see
-:ref:`install-from-source-on-a-cluster`.
+Follow the steps under :ref:`install-from-source-on-a-cluster`. Before you start, check
+Python and the free space:
 
 - **Python.** vassi needs Python 3.12 or later, from a module or from conda.
   ``module avail python`` lists the modules, and ``module load`` activates one.
-- **Space.** An installation from source needs about 6 GB, most of it for conda. If your
-  home folder is too small, use a larger folder that is not deleted regularly. Replace
-  ``~/miniforge3`` in all commands by a folder there. Before you run ``pip``, also move the
-  downloads of ``pip`` and of the build:
+- **Space.** The installation needs about 6 GB, most of it for conda. If your home folder is
+  too small, use a larger folder that is not deleted regularly. Replace ``~/miniforge3`` in
+  all commands by a folder there. Before you run ``pip``, also move the downloads of ``pip``
+  and of the build:
 
   .. code-block:: bash
 

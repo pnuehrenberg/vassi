@@ -88,7 +88,7 @@ Nührenberg Paul, Bose Aneesh PH, Jordan Alex (2025). vassi – verifiable, auto
 of social interactions in animal groups. *eLife* 14:RP108329.
 https://doi.org/10.7554/eLife.108329.1
 
-This is the reviewed preprint, and it is not revised yet.
+This is the reviewed preprint of November 2025, and it is not revised yet.
 
 .. code-block:: bibtex
 
