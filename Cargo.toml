@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+repository = "https://github.com/pnuehrenberg/vassi"
+publish = false
+
+[workspace.dependencies]
+py_backed_ndarray = { path = "crates/py_backed_ndarray" }
+columnar_store = { path = "crates/columnar_store" }
+trajectory = { path = "crates/trajectory" }
+tabular_intervals = { path = "crates/tabular_intervals" }
+postural_features = { path = "crates/postural_features" }
+containers = { path = "crates/containers" }
+
+ndarray = "0.17"
+numpy = "0.28"
+pyo3 = "0.28"
+rayon = "1.10"
+tempfile = "3"
+criterion = { version = "0.5", features = ["html_reports"] }
+
+# Fat LTO inlines functions across crates, and one codegen unit optimizes each crate as a whole.
+[profile.release]
+lto = "fat"
+codegen-units = 1

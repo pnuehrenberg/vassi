@@ -1,0 +1,11 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "stubs_to_runtime"
+version = "0.1.0"
+description = "Generate the runtime signatures and docstrings of vassi from its .pyi stubs"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+dependencies = ["ruff>=0.4"]

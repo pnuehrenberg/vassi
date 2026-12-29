@@ -1,0 +1,6 @@
+{
+  "//": "docs/conf.py renders these files on the landing page as five parts of one script. A name may come from an earlier part, which a type checker cannot see. python/tests/test_docs_snippets.py runs them in order.",
+  "typeCheckingMode": "off",
+  "reportMissingImports": "none",
+  "reportUndefinedVariable": "none"
+}

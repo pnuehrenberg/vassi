@@ -1,0 +1,103 @@
+/* ---------- All pages ---------- */
+
+/* Text, code and tables have the same width, the one of the middle column. On a wide
+   screen, this limit leaves 54rem for it: enough for 88 characters of code, and lines of
+   text that are still easy to read. */
+.sy-container { max-width: 94rem; }
+/* A long name in the "Next" link, the index or the right column breaks anywhere. It does
+   not widen the page on a phone and is not cut off. */
+.navigation .title, .genindextable, .sy-rside { overflow-wrap: anywhere; }
+/* The cells of a notebook look like the code on the other pages. */
+.yue div.cell > div.cell_input { border: 0; background: none; }
+/* Wide tables and figures scroll inside of their cell. */
+.yue .cell_output { padding-left: 0; overflow-x: auto; }
+.yue .cell_output img { border-radius: 6px; }
+/* On a small screen, the figures keep a width at which their text is readable. */
+@media (max-width: 1023px) { .yue .cell_output img { min-width: 40rem; } }
+
+/* ---------- Page of examples ---------- */
+
+/* Three columns, or one on a small screen. A click on the picture or the title follows
+   the link. */
+.yue .examples { display: grid; gap: 24px; margin: 28px 0; padding: 0; font-size: 0.9em; list-style: none; }
+.yue .examples li { position: relative; margin: 0; padding: 0; }
+.yue .examples li p { margin: 6px 0; }
+.yue .examples img { margin: 0; border: 1px solid var(--sy-c-border); border-radius: 6px; }
+.yue .examples a::after { content: ""; position: absolute; inset: 0; }
+.yue .examples li p:last-child { position: relative; z-index: 1; }
+@media (min-width: 1024px) { .yue .examples { grid-template-columns: repeat(3, 1fr); } }
+
+/* ---------- Start page ---------- */
+
+.vassi-landing {
+  --accent:        #1e9bb7;   /* cyan of the logo */
+  --accent-soft:   rgba(30,155,183,0.09);
+  --ink:     var(--sy-c-heading);
+  --ink-2:   var(--sy-c-text);
+  --ink-3:   var(--sy-c-light);
+  --border:  var(--sy-c-border);
+}
+/* The theme sets the class `dark` for a chosen and for an automatic dark mode. */
+html.dark .vassi-landing {
+  --accent:      #5dc7de;
+  --accent-soft: rgba(93,199,222,0.12);
+}
+
+/* Heading, with the logo beside it, or above it on a phone */
+.vassi-landing .hero { display: flex; flex-direction: column; gap: 24px; margin-bottom: 44px; }
+.vassi-landing .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 32px; }
+.vassi-landing .hero-mark { flex-shrink: 0; }
+.vassi-landing .logo-dark, html.dark .vassi-landing .logo-light { display: none; }
+html.dark .vassi-landing .logo-dark { display: block; }
+.vassi-landing .hero h1 {
+  font-size: 38px; font-weight: 600; line-height: 1.12; letter-spacing: -0.022em;
+  margin: 0;
+}
+.vassi-landing h1 em { font-style: normal; white-space: nowrap; color: var(--accent); }
+.vassi-landing .lead { max-width: none; margin: 0; }
+/* The title of index.rst, which the heading above replaces */
+.vassi-landing section > h1 { display: none; }
+@media (max-width: 839px) {
+  .vassi-landing .hero-top { flex-direction: column-reverse; align-items: flex-start; gap: 16px; }
+  .vassi-landing .hero-mark { width: 120px; }
+  .vassi-landing .hero h1 { font-size: 30px; }
+}
+
+/* Install command and links. The links stay together in one row. */
+.vassi-landing .cta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.vassi-landing .install { max-width: 100%; }
+.vassi-landing .install pre { margin: 0; padding: 10px 44px 10px 16px; }
+.vassi-landing .cta-links { display: flex; gap: 10px; }
+.vassi-landing a.cta {
+  font-size: 14px; font-weight: 500; white-space: nowrap;
+  padding: 10px 16px; border: 1px solid var(--border); border-radius: 6px;
+}
+.vassi-landing a.cta.primary { background: var(--ink); border-color: var(--ink); color: var(--sy-c-background); }
+.vassi-landing a.cta.ghost { color: var(--ink-2); }
+.vassi-landing a.cta:hover { border-color: var(--accent); }
+
+/* Cards: five in one row, three in a row on a smaller screen, and two on a phone. The
+   cards of the last row share its width. */
+.vassi-landing .cards { display: flex; flex-wrap: wrap; gap: 12px; margin: 18px 0; }
+.vassi-landing .card {
+  flex: 1 1 0;
+  padding: 16px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 6px;
+  transition: border-color 180ms ease, background 180ms ease;
+}
+.vassi-landing .card:hover { border-color: var(--accent); }
+.vassi-landing .card:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.vassi-landing .card:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+.vassi-landing .card input { position: absolute; opacity: 0; pointer-events: none; }
+.vassi-landing .card span { display: block; }
+.vassi-landing .card .num  { font-size: 12px; color: var(--ink-3); }
+.vassi-landing .card .name { font-size: 16px; font-weight: 500; line-height: 1.3; color: var(--ink); margin: 6px 0; }
+.vassi-landing .card .desc { font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+@media (max-width: 1599px) { .vassi-landing .card { flex-basis: 30%; } }
+@media (max-width: 767px)  { .vassi-landing .card { flex-basis: 40%; } }
+
+/* The code of all cards is in one place, whose height follows from the longest one. */
+.vassi-landing .card-code { display: grid; }
+.vassi-landing .card-code > div { grid-area: 1 / 1; min-width: 0; display: grid; visibility: hidden; }
+.vassi-landing .card-code .highlight { min-width: 0; display: grid; }
+.vassi-landing .card-code pre { margin: 0; }

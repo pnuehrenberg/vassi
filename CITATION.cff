@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: If you use vassi in your research, please cite the paper.
+title: vassi
+type: software
+authors:
+  - family-names: Nührenberg
+    given-names: Paul
+license: MIT
+repository-code: https://github.com/pnuehrenberg/vassi
+url: https://vassi.readthedocs.io/en/latest/
+preferred-citation:
+  type: article
+  status: preprint
+  title: vassi – verifiable, automated scoring of social interactions in animal groups
+  authors:
+    - family-names: Nührenberg
+      given-names: Paul
+    - family-names: Bose
+      given-names: Aneesh PH
+    - family-names: Jordan
+      given-names: Alex
+  journal: eLife
+  volume: 14
+  start: RP108329
+  year: 2025
+  month: 11
+  doi: 10.7554/eLife.108329.1

@@ -1,53 +1,158 @@
 [build-system]
-requires = ["setuptools"]
-build-backend = "setuptools.build_meta"
+requires = ["maturin>=1.11.5,<2.0"]
+build-backend = "maturin"
 
 [project]
 name = "vassi"
-version = "0.0.1"
-dependencies = [
-    "tbb ; platform_system != 'Darwin'",
-    "numba",
-    "numpy>=2.0",
-    "h5py",
-    "pandas",
-    "pandas-stubs",
-    "tables",
-    "matplotlib",
-    "scikit-learn",
-    "xgboost",
-    "networkx",
-    "loky",
-    "loguru",
-    "optuna",
-    "observation-library @ git+https://github.com/pnuehrenberg/observation-library.git",
-    "jupyterlab",
-    "tqdm",
-]
+version = "0.1.0"
+description = "Verifiable, automated scoring of social interactions in animal groups"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Paul Nührenberg" }]
 requires-python = ">=3.12"
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
+dependencies = [
+    "numpy>=2.0",
+    "optuna>=4.8.0,<5",
+    "polars>=1.0",
+    "pyyaml>=6.0",
+    "scipy>=1.13",
+    "threadpoolctl>=3.5",
+]
 
 [project.optional-dependencies]
-docs = [
-    "sphinx",
-    "sphinx-copybutton",
-    "jupyter-sphinx",
-    "nbsphinx",
-    "shibuya",
-    "sphinx_autodoc_typehints",
+# Training a classifier needs scikit-learn, whose `clone` makes the copy that is
+# trained. Any other classifier with the same interface works too.
+classifiers = [
+    "scikit-learn>=1.5",
+    "xgboost>=3.2",
+]
+# Table of observations with their videos, for JupyterLab and the browser
+review = [
+    "av>=17",
+    "fastapi>=0.115",
+    "pydantic>=2.7",
+    "skia-python>=138",
+    "starlette>=0.40",
+    "uvicorn>=0.30",
 ]
 
-[tool.pyright]
-venvPath = "/home/paul/miniforge3/envs"
-venv = "vassi"
+[project.scripts]
+vassi = "vassi._cli:main"
+
+[project.urls]
+Repository = "https://github.com/pnuehrenberg/vassi"
+Documentation = "https://vassi.readthedocs.io/en/latest/"
+
+[dependency-groups]
+dev = [
+    { include-group = "docs" },
+    "stubs_to_runtime",
+    # tests
+    "pytest>=7.0",
+    "xgboost>=3.2",
+    "mpi4py>=4.1.1,<5",
+    "openmpi>=5.0.11", # the MPI library and `mpiexec` for mpi4py
+    "httpx>=0.27", # for the test client of fastapi
+    "playwright>=1.48",
+    # builds the page of vassi.review
+    "nodejs-wheel==24.19.0",
+    "matplotlib>=3.9", # for the notebooks in examples/
+    # format, lint and types
+    "ruff>=0.14.0",
+    "basedpyright>=1.37.0",
+    "microsoft-python-type-stubs", # for scikit-learn
+]
+docs = [
+    "maturin>=1.11.5", # builds vassi
+    "scikit-learn>=1.5", # `vassi.doc_fixtures` imports it
+    "vassi[review]",
+    # docs/conf.py uses internal functions of sphinx, which its comment lists. Raise
+    # the limit only if test_docs_reexported_members passes with the new version.
+    "sphinx>=9.1,<9.2",
+    "shibuya>=1.4.0",
+    "myst-nb>=1.4.0",
+    "sphinx-llm>=0.4.1",
+    "sphinx-copybutton>=0.5.2",
+]
+
+[tool.maturin]
+manifest-path = "crates/vassi/Cargo.toml"
+features = ["pymodule"]
+python-source = "python"
+module-name = "vassi.core"
+# `just frontend` builds these files, and git ignores them.
+include = [{ path = "python/vassi/review/static/*", format = ["sdist", "wheel"] }]
+
+[tool.uv]
+# Build vassi with the Python of .venv. Cargo then compiles only the changed crates.
+no-build-isolation-package = ["vassi"]
+# `uv run` and `uv sync` build the compiled module again if one of these changes. The
+# variable selects the build without optimization, and the justfile sets it.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "crates/*/Cargo.toml" },
+    { file = "crates/*/src/**/*.rs" },
+    { env = "MATURIN_PEP517_ARGS" },
+]
+
+[tool.uv.pip]
+# `uv pip install .` also has to work in an environment without maturin.
+no-build-isolation = false
+
+[tool.uv.sources]
+vassi = { workspace = true }
+stubs_to_runtime = { path = "tooling/stubs_to_runtime", editable = true }
+microsoft-python-type-stubs = { git = "https://github.com/microsoft/python-type-stubs.git" }
+
+[tool.pytest.ini_options]
+testpaths = ["python/tests", "tooling/stubs_to_runtime/tests"]
+
+[tool.basedpyright]
+include = ["python", "tooling", "examples/example_data"]
+extraPaths = ["python", "tooling/stubs_to_runtime/src"]
+venvPath = "."
+venv = ".venv"
+typeCheckingMode = "all"
+reportExplicitAny = "error"
+# The types of the compiled module and of many other packages are unknown.
+reportAny = false
+reportMissingTypeStubs = false
+reportUnknownArgumentType = false
+reportUnknownLambdaType = false
+reportUnknownMemberType = false
+reportUnknownParameterType = false
+reportUnknownVariableType = false
 
 [tool.ruff]
-extend-exclude = ["*.ipynb"]
-
-[tool.ruff.lint]
-ignore = ["D100", "D101", "D102", "D104", "D103", "D105"]
-
-[tool.ruff.lint.pydocstyle]
-convention = "numpy" # Accepts: "google", "numpy", or "pep257".
+src = ["python", "tooling/stubs_to_runtime/src"]
+# The page shows these files as they are.
+extend-exclude = ["docs/_static/snippets"]
 
 [tool.ruff.format]
-docstring-code-format = true
+# The justfile formats the notebooks with shorter lines.
+exclude = ["*.ipynb"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# Long lines are generated, or belong to references and output in docstrings, or to
+# the names of members in one string.
+"**/_signatures.py" = ["E501"]
+"**/_docstrings.py" = ["E501"]
+"python/vassi/**/*.pyi" = ["E501"]
+"python/vassi/doc_fixtures/*.py" = ["E501"]
+"docs/conf.py" = ["E501"]
+# A sub-package is imported after the names that its annotations need.
+"python/vassi/containers/**/__init__.py" = ["E402"]

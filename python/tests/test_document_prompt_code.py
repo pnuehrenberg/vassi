@@ -1,0 +1,1965 @@
+"""Run the Python blocks of worked prompts, and check claims of their prose.
+
+The blocks of a prompt run in order and in one namespace, against a small
+dataset.
+"""
+
+from __future__ import annotations
+
+import ast
+import inspect
+import re
+import subprocess
+import sys
+from collections.abc import Callable, Collection, Mapping, Sequence
+from contextlib import chdir
+from itertools import combinations
+from pathlib import Path
+from runpy import run_path
+from shutil import copyfile
+from textwrap import indent
+from traceback import extract_tb
+from typing import Literal, cast, override
+
+import numpy as np
+import numpy.typing as npt
+import optuna
+import polars as pl
+import polars.selectors as cs
+import pytest
+from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    HistGradientBoostingClassifier,
+    RandomForestClassifier,
+)
+from sklearn.gaussian_process import GaussianProcessClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.tree import DecisionTreeClassifier
+from xgboost import XGBClassifier
+
+from tests._rats_fixtures import (
+    ETHOGRAM,
+    RATS,
+    SCORED_CONFIGS,
+    SESSIONS,
+    actor_keypoint_extractor,
+    dyad_intervals,
+    partly_scored_rats,
+    write_partly_scored_rats,
+    write_rats,
+)
+from vassi._document.taskmap import prompts_dir
+from vassi.columnar_store.dtype import CategoricalDType
+from vassi.columnar_store.store import DataStore
+from vassi.containers import CategoryConfig, extract_observations
+from vassi.containers.dataset import (
+    AnnotatedDataset,
+    AnnotatedPredictedDataset,
+    Dataset,
+    PredictedDataset,
+)
+from vassi.containers.multi_target import (
+    MultiTargetDataset,
+    PredictedMultiTargetDataset,
+)
+from vassi.containers.protocols import (
+    Classifier,
+    MultiTargetSamplingFn,
+    SamplingFn,
+    ensure_valid_classifier,
+)
+from vassi.containers.sampling import (
+    BaseExtractor,
+    KernelExtractor,
+    NeighborExtractor,
+)
+from vassi.containers.scoping import grouping_scope
+from vassi.doc_fixtures.containers import (
+    annotated_dataset_three_actors,
+    dataset_three_actors,
+    dataset_two_cages,
+    keypoint_kernel_extractor,
+    multi_target_dataset_two_cages,
+    predicted_multi_target_dataset_two_cages,
+    sparsely_annotated_dataset_two_cages,
+)
+from vassi.optimization import (
+    OneClassifierPerTarget,
+    ParamsPipeline,
+    PostprocessingChoice,
+    SettingsComparison,
+    SharedTreesClassifier,
+    choose_postprocessing,
+    macro_f1_foreground_all_levels,
+)
+from vassi.postural_features import load_config
+from vassi.postural_features.common import distance
+from vassi.postural_features.expressions.temporal import Point, Scalar
+from vassi.postural_features.kernel import Kernel
+from vassi.review import Review, _server
+from vassi.tabular_intervals import QuantizedIntervalTable
+from vassi.trajectory.trajectory import QuantizedTrajectoryView
+
+# One session, rat, times and poses for each track.
+type _Tracks = list[tuple[str, str, npt.NDArray[np.float64], npt.NDArray[np.float64]]]
+type _SamplingFn = SamplingFn[AnnotatedDataset, BaseExtractor, CategoryConfig]
+# The features, labels and config that a sampling function returns.
+type _Drawn = tuple[npt.NDArray[np.float64], npt.NDArray[np.uint8], CategoryConfig]
+type _MultiTargetSamplingFn = MultiTargetSamplingFn[
+    MultiTargetDataset, BaseExtractor, CategoryConfig
+]
+
+_HEADING_OR_BLOCK = re.compile(
+    r"^#+ (?P<heading>[^\n]*)$|^```(?P<language>\w+)\n(?P<code>.*?)^```",
+    re.MULTILINE | re.DOTALL,
+)
+# A value that a prompt leaves open, `annotated = ...` or `food = f([[...]])`.
+_LEFT_OPEN = re.compile(r"^(\w+) = [^#\n]*\.\.\..*$", re.MULTILINE)
+_N_TIMESTAMPS = 120
+_CONFIG = CategoryConfig(ETHOGRAM, background="background")
+_DYAD = ["group", "actor", "recipient"]
+_ARENA: dict[str, object] = {
+    "corners": np.array([[0.0, 0.0], [9.0, 0.0], [9.0, 9.0], [0.0, 9.0]]),
+    "food": np.array([[2.0, 3.0]]),
+    "shelter": np.array([[7.0, 3.0]]),
+}
+_A_TO_B = ("session_01", "rat_a", "rat_b")
+_B_TO_A = ("session_01", "rat_b", "rat_a")
+
+
+def _prompt_path(prompt_id: str) -> Path:
+    return prompts_dir() / f"{prompt_id}.md"
+
+
+def _blocks(prompt_id: str, *sections: str) -> list[str]:
+    """The Python blocks of a prompt, on the line numbers they have in its file.
+
+    ``sections`` selects the blocks below the headings that start with these texts.
+    """
+    text = _prompt_path(prompt_id).read_text(encoding="utf-8")
+    blocks: list[tuple[str, str]] = []
+    heading = ""
+    for part in _HEADING_OR_BLOCK.finditer(text):
+        if part["heading"] is not None:
+            heading = part["heading"]
+        elif part["language"] == "python":
+            above = "\n" * text.count("\n", 0, part.start("code"))
+            blocks.append((heading, above + part["code"]))
+    for section in sections:
+        assert any(h.startswith(section) for h, _ in blocks), (
+            f"{prompt_id}: no code below a heading that starts with {section!r}"
+        )
+    return [b for h, b in blocks if not sections or h.startswith(sections)]
+
+
+def _checked_print(code: str) -> Callable[..., None]:
+    """A ``print`` for ``code`` that compares a value with the comment after its call.
+
+    The comment is on the last line of the call or on the next one. It starts with the
+    value, or has ``...`` in place of a part of it. Values with several lines are not
+    compared.
+    """
+    lines = [*code.splitlines(), ""]
+
+    def checked_print(*values: object) -> None:
+        printed = " ".join(map(str, values))
+        positions = inspect.stack(context=0)[1].positions
+        assert positions is not None
+        line = positions.end_lineno
+        assert line is not None
+        comment = re.search(r"  # (.*)", lines[line - 1]) or re.match(
+            r"# (.*)", lines[line]
+        )
+        if comment is None or "\n" in printed:
+            return
+        shortened = re.escape(comment[1]).replace(r"\.\.\.", ".*")
+        assert re.match(rf"{re.escape(printed)}(?!\.?\w)", comment[1]) or re.fullmatch(
+            shortened, printed
+        ), f"line {line} prints {printed}, and its comment is {comment[1]}"
+
+    return checked_print
+
+
+def _run(
+    prompt_id: str,
+    namespace: dict[str, object],
+    *,
+    left_open: Collection[str] = (),
+    sections: Sequence[str] = (),
+) -> dict[str, object]:
+    """Run the blocks of a prompt, or those of some of its sections.
+
+    ``left_open`` lists the names whose value these blocks leave open and
+    ``namespace`` supplies.
+    """
+    blocks = _blocks(prompt_id, *sections)
+    removed = [name for block in blocks for name in _LEFT_OPEN.findall(block)]
+    assert sorted(removed) == sorted(left_open)
+    for block in blocks:
+        program = _LEFT_OPEN.sub("", block)
+        namespace["print"] = _checked_print(program)
+        exec(compile(program, _prompt_path(prompt_id), "exec"), namespace)
+    return namespace
+
+
+def _definitions(prompt_id: str, *names: str) -> str:
+    """The code that defines functions and values of a prompt, with its imports."""
+    statements = [s for block in _blocks(prompt_id) for s in ast.parse(block).body]
+    defined = {
+        name.id if isinstance(name, ast.Name) else name.name: statement
+        for statement in statements
+        for name in (
+            statement.targets if isinstance(statement, ast.Assign) else [statement]
+        )
+        if isinstance(name, (ast.Name, ast.FunctionDef))
+    }
+    chosen = [defined[name] for name in names]
+    used = {
+        node.id
+        for statement in chosen
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Name)
+    }
+    imports = [
+        statement
+        for statement in statements
+        if isinstance(statement, (ast.Import, ast.ImportFrom))
+        and used & {alias.asname or alias.name for alias in statement.names}
+    ]
+    return "\n\n".join(ast.unparse(statement) for statement in [*imports, *chosen])
+
+
+def _functions(prompt_id: str, *names: str) -> dict[str, object]:
+    """Functions of a prompt, defined without running the rest of its blocks."""
+    namespace: dict[str, object] = {}
+    exec(_definitions(prompt_id, *names), namespace)
+    return {name: namespace[name] for name in names}
+
+
+def _prose_code(prompt_id: str, start: str) -> str:
+    """The code that starts with ``start`` in the prose of a prompt."""
+    text = _prompt_path(prompt_id).read_text(encoding="utf-8")
+    (code,) = cast(list[str], re.findall(rf"`({re.escape(start)}[^`]*)`", text))
+    return code
+
+
+def _prose_call(prompt_id: str, start: str, namespace: dict[str, object]) -> object:
+    """Evaluate the code that starts with ``start`` in the prose of a prompt."""
+    return cast(object, eval(_prose_code(prompt_id, start), namespace))
+
+
+def _shapes(names: Mapping[str, object], *keys: str) -> dict[str, tuple[int, ...]]:
+    return {key: cast(npt.NDArray[np.generic], names[key]).shape for key in keys}
+
+
+def _counts(codes: object) -> list[int]:
+    return np.bincount(cast(npt.NDArray[np.uint8], codes)).tolist()
+
+
+def _animals(dataset: AnnotatedDataset | MultiTargetDataset) -> set[int | str]:
+    return {animal for _, animal in dataset.actors}
+
+
+def _bounds(table: QuantizedIntervalTable) -> list[tuple[int, int]]:
+    return list(zip(table.start.tolist(), table.stop.tolist(), strict=True))
+
+
+def _rows(table: QuantizedIntervalTable) -> list[tuple[str, int, int]]:
+    actors = [RATS[code] for code in table.column("actor")]
+    return sorted(
+        (actor, *bounds) for actor, bounds in zip(actors, _bounds(table), strict=True)
+    )
+
+
+@pytest.fixture
+def rats(tmp_path: Path) -> Dataset:
+    """The rats as dyads, with two label columns.
+
+    ``behavior`` labels every timestamp. ``review`` is ``"undefined"`` in the
+    second half of each session.
+    """
+    timestamps = np.arange(_N_TIMESTAMPS)
+    behavior = timestamps // 10 % len(ETHOGRAM)
+    review = np.where(timestamps < _N_TIMESTAMPS // 2, behavior, len(ETHOGRAM))
+    path = tmp_path / "rats.arrow"
+    write_rats(
+        path,
+        _N_TIMESTAMPS,
+        {
+            "behavior": (CategoricalDType(ETHOGRAM), behavior),
+            "review": (CategoricalDType([*ETHOGRAM, "undefined"]), review),
+        },
+    )
+    return Dataset.from_file(path, element_type="dyad")
+
+
+@pytest.fixture(scope="module")
+def arena(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A folder with the files of the guides: config, tracks and annotations.
+
+    The tracks have 1440 rows of dyads.
+    """
+    folder = tmp_path_factory.mktemp("arena")
+    config = "\n".join(_blocks("feature_config"))
+    _ = (folder / "arena_config.py").write_text(config, encoding="utf-8")
+    write_rats(folder / "rats.arrow", _N_TIMESTAMPS)
+    write_rats(folder / "new_rats.arrow", 60)
+    _observations().to_file(folder / "observations.arrow")
+    return folder
+
+
+def _observations() -> QuantizedIntervalTable:
+    """Every rat approaches and attacks the next one, then follows and attacks the
+    other. Each behavior takes 30 timestamps per rat and session.
+    """
+    return dyad_intervals(
+        [
+            (start, stop, session, actor, RATS[(i + step) % len(RATS)], category)
+            for session in SESSIONS
+            for i, actor in enumerate(RATS)
+            for start, stop, step, category in [
+                (0, 29, 1, "approach"),
+                (30, 44, 1, "attack"),
+                (45, 74, 2, "following"),
+                (75, 89, 2, "attack"),
+            ]
+        ]
+    )
+
+
+@pytest.fixture(scope="module")
+def extracted(arena: Path) -> dict[str, object]:
+    """The names that `extraction_pipeline` defines."""
+    with chdir(arena):
+        return _run("extraction_pipeline", dict(_ARENA), left_open=_ARENA)
+
+
+@pytest.fixture(scope="module")
+def trained(arena: Path, extracted: dict[str, object]) -> dict[str, object]:
+    """The names that `training_a_classifier` defines."""
+    given = {name: extracted[name] for name in ("annotated", "extractor")}
+    with chdir(arena):
+        return _run("training_a_classifier", given)
+
+
+@pytest.fixture(scope="module")
+def several_targets(
+    tmp_path_factory: pytest.TempPathFactory, extracted: dict[str, object]
+) -> dict[str, object]:
+    """The names that `several_targets` defines. Every rat shows a contact."""
+    folder = tmp_path_factory.mktemp("several_targets")
+    write_partly_scored_rats(folder, without_contact=[])
+    write_rats(folder / "new_rats.arrow", 60)
+    given = _functions("training_a_classifier", "by_animal")
+    with chdir(folder):
+        return _run("several_targets", {**given, "extractor": extracted["extractor"]})
+
+
+def test_every_prompt_runs() -> None:
+    """The blocks of prompt ``x`` run in ``test_x_runs``."""
+    prompts = sorted(path.stem for path in prompts_dir().glob("*.md"))
+    not_run = [
+        prompt_id
+        for prompt_id in prompts
+        if _blocks(prompt_id) and f"test_{prompt_id}_runs" not in globals()
+    ]
+    assert not_run == []
+
+
+@pytest.mark.parametrize(
+    "prompt_id", sorted(path.stem for path in prompts_dir().glob("*.md"))
+)
+def test_a_prompt_uses_every_name_that_it_imports(prompt_id: str) -> None:
+    nodes = [
+        node for block in _blocks(prompt_id) for node in ast.walk(ast.parse(block))
+    ]
+    imported = {
+        alias.asname or alias.name
+        for node in nodes
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for alias in node.names
+    }
+    assert imported <= {node.id for node in nodes if isinstance(node, ast.Name)}
+
+
+def test_a_value_that_a_prompt_leaves_open_has_to_be_named() -> None:
+    with pytest.raises(AssertionError, match="corners"):
+        _ = _run("running_a_kernel", {"corners": None})
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "print((60, 151))  # (60, 151), float64",
+        "print([1, 2])\n# [1, 2]",
+        "print('mean(a, b)')  # mean(...)",
+    ],
+)
+def test_a_comment_can_explain_or_shorten_the_printed_value(code: str) -> None:
+    exec(code, {"print": _checked_print(code)})
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "print(60)  # 600 rows",
+        "print(0)  # 0.5",
+        "print([1, 2])\n# [1, 3]",
+        "print('max(a, b)')  # mean(...)",
+        "print(\n    60\n)  # 600 rows",
+    ],
+)
+def test_a_comment_with_another_value_is_an_error(code: str) -> None:
+    with pytest.raises(AssertionError, match="^line [13] prints"):
+        exec(code, {"print": _checked_print(code)})
+
+
+def test_an_error_names_the_line_of_the_prompt() -> None:
+    with pytest.raises(NameError, match="load_my_session") as error:
+        sections = ["A complete script", "Option A"]
+        _ = _run("import_external_tracks", {}, sections=sections)
+    assert "load_my_session" in str(extract_tb(error.tb)[-1].line)
+
+
+def test_feature_config_runs(arena: Path) -> None:
+    kernel = load_config(arena / "arena_config.py")
+    assert kernel.num_features == 151
+
+
+def test_running_a_kernel_runs(arena: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(arena)
+    rng = np.random.default_rng(0)
+
+    def load_my_pose(_name: str) -> npt.NDArray[np.float64]:
+        return rng.random((_N_TIMESTAMPS, 9, 2))
+
+    names = _run(
+        "running_a_kernel",
+        {**_ARENA, "load_my_pose": load_my_pose},
+        left_open=_ARENA,
+    )
+
+    kernel = names["kernel"]
+    assert isinstance(kernel, Kernel)
+    assert kernel.required_sources == ["actor", "recipient"]
+    assert kernel.required_static_sources == ["corners", "food", "shelter"]
+    features = cast(
+        dict[tuple[str, str], npt.NDArray[np.float64]], names["dyad_features"]
+    )
+    assert list(features) == [(a, b) for a in RATS for b in RATS if a != b]
+    assert {values.shape for values in features.values()} == {(120, 151, 1)}
+    assert len(cast(list[str], names["names"])) == 151
+    np.testing.assert_array_equal(
+        cast(npt.NDArray[np.float64], names["sparse"]),
+        features["rat_a", "rat_b"][[0, 60, 119]],
+    )
+
+
+def test_extraction_pipeline_runs(extracted: dict[str, object]) -> None:
+    assert _shapes(extracted, "X", "y", "Xw", "X_both", "X_rats", "X_around") == {
+        "X": (60, 151),
+        "y": (60,),
+        "Xw": (1440, 302),
+        "X_both": (1440, 154),
+        "X_rats": (720, 180),
+        "X_around": (1440, 232),
+    }
+    config = extracted["cfg"]
+    assert isinstance(config, CategoryConfig)
+    assert config.categories == ["background", "approach"]
+
+    both, toward_neighbors = extracted["arena_and_distance"], extracted["rat_extractor"]
+    assert isinstance(both, BaseExtractor)
+    assert isinstance(toward_neighbors, BaseExtractor)
+    names = [name.split("(")[0] for name in both.names()]
+    assert names[150].startswith("arena: ")
+    assert names[151:] == [
+        f"distance: {name}[window=31]" for name in ("min", "mean", "max")
+    ]
+    names = toward_neighbors.names()
+    assert [name.rsplit(": ", 1)[0] for name in names[::81]] == [
+        "own",
+        "nearest: neighbor 0",
+        "nearest: neighbor 1",
+    ]
+    assert names[18] == "nearest: neighbor 0: distance(<actor.0, recipient.0>)"
+
+
+def test_the_nearest_neighbor_is_chosen_by_the_named_keypoints(
+    extracted: dict[str, object],
+) -> None:
+    individuals = extracted["individuals"]
+    from_snout = extracted["nearest_to_snout"]
+    assert isinstance(individuals, Dataset)
+    assert isinstance(from_snout, BaseExtractor)
+    drawn, _ = individuals.sampler(random_state=0).sample(1.0, from_snout)
+    body = Point("keypoints", 9)
+    distances = [
+        matrix.nearest(1)[0][:, i, 0]
+        for matrix in individuals.distance_matrix(body.select([0]), body).values()
+        for i in matrix.individuals.values()
+    ]
+    np.testing.assert_allclose(drawn[:, :9].min(axis=1), np.concatenate(distances))
+
+    ranked_by = extracted["snout_to_body"]
+    assert isinstance(ranked_by, Scalar)
+    feature = KernelExtractor(
+        ranked_by.compile(),
+        {"keypoints": "actor"},
+        recipient_sources={"keypoints": "recipient"},
+    )
+    nearest = NeighborExtractor(
+        feature, keypoint_key=body.select([0]), keypoint_key_other=body, k=1
+    )
+    column, _ = individuals.sampler(random_state=0).sample(1.0, nearest)
+    np.testing.assert_allclose(column[:, 0], np.concatenate(distances))
+
+
+def test_whole_groups_stay_on_one_side(extracted: dict[str, object]) -> None:
+    individuals = extracted["individuals"]
+    assert isinstance(individuals, Dataset)
+    by_group = cast(Callable[[Dataset], grouping_scope.Group], extracted["by_group"])
+    first_session = individuals.get(SESSIONS[0])
+    tracks: dict[int | str, QuantizedTrajectoryView] = {
+        rat: first_session.get(rat).trajectory for rat in RATS
+    }
+    sessions = [f"session_{number}" for number in range(4)]
+    dataset = Dataset.from_trajectories(
+        {session: tracks for session in sessions},
+        element_type="individual",
+        group_dtype=CategoricalDType(sessions),
+        actor_dtype=CategoricalDType(RATS),
+    )
+
+    def groups(side: Dataset) -> set[int | str]:
+        return {group for group, _ in side.actors}
+
+    train, test = dataset.split(0.5, group_by=by_group(dataset), random_state=0)
+    folds = train.k_fold(2, group_by=by_group(train), random_state=0)
+    for first, second in [(train, test), *folds]:
+        assert not groups(first) & groups(second)
+    assert groups(train) | groups(test) == set(sessions)
+
+
+def test_which_classifiers_accept_missing_neighbors(
+    extracted: dict[str, object],
+) -> None:
+    complete = cast(npt.NDArray[np.float64], extracted["X_rats"])
+    missing = complete.copy()
+    missing[::2, -81:] = np.nan
+    labels = np.arange(len(complete)) % 2
+    for classifier in (
+        RandomForestClassifier(n_estimators=2),
+        ExtraTreesClassifier(n_estimators=2),
+        HistGradientBoostingClassifier(max_iter=2),
+        XGBClassifier(n_estimators=2),
+    ):
+        _ = classifier.fit(missing, labels)
+        # trained without NaN, it predicts rows with NaN
+        proba = classifier.fit(complete, labels).predict_proba(missing)
+        assert np.isfinite(proba).all()
+    _ = SharedTreesClassifier(n_estimators=2).fit(
+        missing, labels[:, None].astype(np.float32)
+    )
+    with pytest.raises(ValueError, match="NaN"):
+        _ = LogisticRegression().fit(missing, labels)
+
+
+def test_sampling_runs(extracted: dict[str, object]) -> None:
+    dataset, extractor = extracted["dataset"], extracted["extractor"]
+    annotated = extracted["annotated"]
+    assert isinstance(dataset, Dataset)
+    assert isinstance(extractor, BaseExtractor)
+    assert isinstance(annotated, AnnotatedDataset)
+    names = _run(
+        "sampling",
+        {"dataset": dataset, "extractor": extractor, "annotated": annotated},
+    )
+
+    assert _shapes(names, "X_all", "X_count", "X_one", "X_more", "X_r", "X_s") == {
+        "X_all": (1440, 151),
+        "X_count": (8, 151),
+        "X_one": (1, 151),
+        "X_more": (1440, 151),
+        "X_r": (480, 151),
+        "X_s": (240, 151),
+    }
+    with pytest.raises(ValueError, match="1.5"):
+        _ = dataset.sampler(random_state=0).sample(1.5, extractor)
+    codes = annotated.category_config.categories
+    approach = cast(npt.NDArray[np.uint64], names["approach_idx"])
+    np.testing.assert_array_equal(
+        approach, np.flatnonzero(annotated.y == codes.index("approach"))
+    )
+    assert _shapes(names, "neg_idx", "neg_r0", "labels", "forced") == {
+        "neg_idx": (60,),
+        "neg_r0": (30,),
+        "labels": (8,),
+        "forced": (8,),
+    }
+
+    balanced = names["cfg"]
+    assert isinstance(balanced, CategoryConfig)
+    assert balanced.categories == ETHOGRAM
+    assert _counts(names["y"]) == [40, 40, 40, 40]
+
+    # a tuple key pools the draw of its categories, and each keeps its label
+    pooled = names["cfg_pooled"]
+    assert isinstance(pooled, CategoryConfig)
+    assert pooled.categories == ["background", "approach", "following"]
+    counts = _counts(names["y_pooled"])
+    assert counts[0] == counts[1] + counts[2] == 60
+
+    # relabeled intervals give one class
+    merged = names["cfg_merged"]
+    assert isinstance(merged, CategoryConfig)
+    assert merged.categories == ["background", "social"]
+    assert _counts(names["y_merged"]) == [60, 60]
+    social = names["social"]
+    assert isinstance(social, AnnotatedDataset)
+    np.testing.assert_array_equal(
+        social.y == social.category_config.categories.index("social"),
+        np.isin(annotated.y, [codes.index("approach"), codes.index("following")]),
+    )
+
+    first, again, second, forced = (
+        set(cast(npt.NDArray[np.uint64], names[name]).tolist())
+        for name in ("first", "again", "second", "forced")
+    )
+    assert first == again
+    assert not first & second
+    assert {0, 1, 2} <= forced
+
+
+def test_import_external_tracks_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    n_timestamps, missing = 60, [0, 3, 4, 5]
+    poses = {
+        rat: np.random.default_rng(seed).random((n_timestamps, 9, 2))
+        for seed, rat in enumerate(RATS)
+    }
+    # the coordinates of the last rat are whole numbers without a gap
+    poses["rat_c"] = np.round(100 * poses["rat_c"])
+    for rat in ("rat_a", "rat_b"):
+        poses[rat][missing, 2] = np.nan
+
+    def load_my_session(_name: str) -> dict[str, npt.NDArray[np.float64]]:
+        return poses
+
+    names = _run("import_external_tracks", {}, sections=["A complete script"])
+    names["load_my_session"] = load_my_session
+    # Option B reads the poses of Option A from tables, with NaN and with empty cells
+    keypoints = cast(list[str], names["KEYPOINTS"])
+    table = pl.DataFrame(
+        {
+            f"{rat}_{keypoint}_{axis}": pose[:, k, a]
+            for rat, pose in poses.items()
+            for k, keypoint in enumerate(keypoints)
+            for a, axis in enumerate("xy")
+        }
+    ).with_columns(cs.starts_with("rat_c").cast(pl.Int64))
+    for session, written in zip(SESSIONS, (table, table.fill_nan(None)), strict=True):
+        written.write_csv(Path(f"{session}.csv"))
+        _write_deeplabcut_csv(Path(f"{session}_deeplabcut.csv"), table)
+
+    def run(*sections: str) -> dict[str, object]:
+        return _run("import_external_tracks", dict(names), sections=sections)
+
+    from_arrays, from_table = (
+        cast(_Tracks, run(option, "Interpolation of missing keypoints")["tracks"])
+        for option in ("Option A", "Option B")
+    )
+    ids = [(session, rat) for session in SESSIONS for rat in RATS]
+    assert [track[:2] for track in from_table] == ids
+    assert [track[:2] for track in from_arrays] == ids
+    for (*_, times, pose), (*_, table_times, table_pose) in zip(
+        from_arrays, from_table, strict=True
+    ):
+        assert np.isfinite(pose).all()
+        np.testing.assert_array_equal(times, np.arange(n_timestamps))
+        np.testing.assert_array_equal(table_times, times)
+        np.testing.assert_allclose(table_pose, pose)
+
+    # the tables of DeepLabCut have the same coordinates, a likelihood for each
+    # keypoint, and the number of the row
+    from_deeplabcut = cast(
+        dict[str, pl.DataFrame], run("CSV files of DeepLabCut")["tables"]
+    )
+    assert list(from_deeplabcut) == SESSIONS
+    for frame in from_deeplabcut.values():
+        assert frame["row"].to_list() == list(range(n_timestamps))
+        assert "rat_a_snout_likelihood" in frame.columns
+        np.testing.assert_allclose(
+            frame.select(table.columns).to_numpy(), table.to_numpy()
+        )
+
+    dataset = _run("import_external_tracks", dict(names))["dataset"]
+    assert isinstance(dataset, Dataset)
+    assert dataset.num_samples == 12 * n_timestamps
+
+    # without the interpolation, timestamps with a missing keypoint are left out
+    _ = run("Option B", "Rows with missing", "Schema", "Columns", "File and dataset")
+    stored = DataStore.from_file("rats.arrow").column("timestamp")
+    every = np.arange(n_timestamps)
+    observed = np.setdiff1d(every, missing)
+    np.testing.assert_array_equal(
+        stored, np.tile(np.concatenate([observed, observed, every]), len(SESSIONS))
+    )
+
+
+def _write_deeplabcut_csv(path: Path, table: pl.DataFrame) -> None:
+    """Write ``rat_a_snout_x`` columns in the layout of a project with several animals.
+
+    The file has four rows of names. The first column has the names of these rows,
+    and then the row numbers. A missing value is an empty cell.
+    """
+    header = [["scorer"], ["individuals"], ["bodyparts"], ["coords"]]
+    columns = [pl.Series(range(table.height))]
+    for name in table.columns:
+        rat, keypoint, axis = name[:5], name[6:-2], name[-1]
+        columns.append(table[name].fill_nan(None))
+        for row, label in zip(header, ("DLC", rat, keypoint, axis), strict=True):
+            row.append(label)
+        if axis == "y":
+            columns.append(pl.Series([0.9] * table.height))
+            for row, label in zip(
+                header, ("DLC", rat, keypoint, "likelihood"), strict=True
+            ):
+                row.append(label)
+    lines = [
+        ",".join("" if value is None else str(value) for value in row)
+        for row in [*header, *zip(*columns, strict=True)]
+    ]
+    _ = path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_a_track_with_missing_rows_is_filled_at_its_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    # every coordinate is its timestamp, and the rows 2 and 3 are missing
+    times = np.array([0.0, 1.0, 4.0, 5.0])
+    pose = np.broadcast_to(times[:, None, None], (4, 9, 2)).copy()
+    pose[1, 3] = np.nan
+    _ = _run(
+        "import_external_tracks",
+        {"np": np, "tracks": [("session_01", rat, times, pose.copy()) for rat in RATS]},
+        sections=[
+            "A complete script",
+            "Interpolation of missing keypoints",
+            "Schema",
+            "Columns",
+            "File and dataset",
+        ],
+    )
+    stored = DataStore.from_file("rats.arrow")
+    np.testing.assert_array_equal(stored.column("timestamp"), np.tile(times, len(RATS)))
+    np.testing.assert_allclose(stored.column("keypoints")[1, 3], [1.0, 1.0])
+    individuals = Dataset.from_file("rats.arrow", element_type="individual")
+    track = individuals.get("session_01").get("rat_a").trajectory
+    np.testing.assert_array_equal(track.column("timestamp"), np.arange(6))
+    np.testing.assert_allclose(track.column("keypoints")[:, 3, 0], np.arange(6.0))
+
+
+def test_import_annotations_runs(
+    rats: Dataset, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    names = _run("import_annotations", {"tracked": rats})
+
+    both, partly_scored = names["both"], names["partly_scored"]
+    assert isinstance(both, MultiTargetDataset)
+    assert isinstance(partly_scored, MultiTargetDataset)
+    assert list(both.category_configs) == ["approach", "contact"]
+    # an approach and a contact at the same timestamps of one dyad
+    assert (both.y == 1).all(axis=1).any()
+    in_session_01 = np.arange(rats.num_samples) < rats.num_samples // 2
+    assert both.labeled.all()
+    assert partly_scored.labeled[:, 0].all()
+    np.testing.assert_array_equal(partly_scored.labeled[:, 1], in_session_01)
+    assert names["counts"] == {
+        "approach": {"none": 1379, "approach": 61},
+        "contact": {"none": 705, "contact": 15},
+    }
+    # `several_targets` attaches the files of the two targets
+    loaded: dict[str, object] = {}
+    exec(_blocks("several_targets", "1. Dataset and test side")[0], loaded)
+    labeled = loaded["labeled"]
+    assert isinstance(labeled, MultiTargetDataset)
+    np.testing.assert_array_equal(labeled.y, partly_scored.y)
+
+    sparse, partly = names["sparse"], names["partly"]
+    assert isinstance(sparse, AnnotatedDataset)
+    assert isinstance(partly, AnnotatedDataset)
+    assert 0 < sparse.labeled.sum() < sparse.num_samples
+    # the excluded half of each session is unlabeled, not background
+    n_elements = partly.num_samples // _N_TIMESTAMPS
+    in_first_half = np.arange(_N_TIMESTAMPS) < _N_TIMESTAMPS // 2
+    np.testing.assert_array_equal(partly.labeled, np.tile(in_first_half, n_elements))
+
+    approach_only = {"approach": both.target("approach").annotations}
+    unscored = rats.with_annotations(
+        approach_only, category_config=both.category_configs, gaps="unlabeled"
+    )
+    assert unscored.labeled.any(axis=0).tolist() == [True, False]
+    with pytest.raises(ValueError, match="contact"):
+        _ = rats.with_annotations(approach_only, category_config=both.category_configs)
+
+
+@pytest.mark.usefixtures("rats")
+def test_importing_seconds_rounds_them_to_timestamps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    sections = ["Ids and categories", "Bounds in seconds", "Table of intervals"]
+    names = _run("import_annotations", {}, sections=sections)
+
+    timestep = cast(float, names["timestep_seconds"])
+    seconds = np.array([names["start_seconds"], names["stop_seconds"]])
+    # as in most exports, the times are between two timestamps
+    assert not np.isclose(seconds / timestep, np.round(seconds / timestep)).any()
+    observations = names["observations"]
+    assert isinstance(observations, QuantizedIntervalTable)
+    assert _bounds(observations) == [(30, 44), (45, 90), (60, 105)]
+
+
+@pytest.mark.usefixtures("rats")
+def test_the_guides_on_annotations_write_the_same_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    file = Path("observations.arrow")
+    _ = _run("cleaning_annotations", {})
+    cleaned = file.read_bytes()
+    file.unlink()
+    sections = ["Ids and categories", "Bounds in timestamps", "Table of intervals"]
+    _ = _run("import_annotations", {}, sections=sections)
+    assert file.read_bytes() == cleaned
+
+
+def test_cleaning_annotations_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    names = _run("cleaning_annotations", {})
+
+    resolved, bouts, clean = names["resolved"], names["bouts"], names["clean"]
+    assert isinstance(resolved, QuantizedIntervalTable)
+    assert isinstance(bouts, QuantizedIntervalTable)
+    assert isinstance(clean, QuantizedIntervalTable)
+    # rat_b acts at the same time as rat_a and loses no timestamp to it
+    assert _rows(resolved) == [
+        ("rat_a", 30, 44),
+        ("rat_a", 45, 90),
+        ("rat_b", 60, 105),
+    ]
+    assert _rows(bouts) == [("rat_a", 30, 90), ("rat_b", 60, 80)]
+    assert _rows(clean) == [
+        ("rat_a", 30, 44),
+        ("rat_a", 45, 90),
+        ("rat_b", 60, 105),
+    ]
+    assert set(clean.columns) == {"start", "stop", *_DYAD, "category"}
+
+    dataset_path = tmp_path / "rats.arrow"
+    write_rats(dataset_path, _N_TIMESTAMPS)
+    annotated = Dataset.from_file(dataset_path, element_type="dyad").with_annotations(
+        clean, category_config=_CONFIG, gaps="unlabeled"
+    )
+    assert annotated.num_samples_by_category() == {"approach": 61, "attack": 46}
+
+
+def test_cleaning_keeps_the_time_of_the_higher_priority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    names = _run("cleaning_annotations", {})
+    on_grid = dyad_intervals(
+        [
+            (0, 10, *_A_TO_B, "approach"),
+            (5, 15, *_A_TO_B, "approach"),
+            (12, 30, *_A_TO_B, "attack"),
+        ]
+    ).with_column("priority", np.array([1, 2, 1], dtype=np.int64))
+    names["log"] = on_grid.dequantize(cast(float, names["timestep_seconds"]))
+    steps = ["2. ", "3. ", "4. ", "5. "]
+    clean = _run("cleaning_annotations", names, sections=steps)["clean"]
+    assert isinstance(clean, QuantizedIntervalTable)
+    assert _bounds(clean) == [(0, 15), (16, 30)]
+    assert [ETHOGRAM[code] for code in clean.column("category")] == [
+        "approach",
+        "attack",
+    ]
+
+    # merged on the category alone, the approach has the priority of its first row
+    by_label = on_grid.merge(group_by=_DYAD, condition=["category"])
+    assert _bounds(by_label.resolve("priority", group_by=_DYAD)) == [(0, 11), (12, 30)]
+
+
+def test_refining_predictions_runs(trained: dict[str, object]) -> None:
+    given = ["train", "test", "by_animal", "extractor", "model", "cfg", "cv"]
+    earlier = {name: trained[name] for name in given}
+    names = _run("refining_predictions", dict(earlier))
+    assert [name for name in earlier if names[name] is not earlier[name]] == []
+    final, choice = names["final"], names["choice"]
+    assert isinstance(final, AnnotatedPredictedDataset)
+    assert isinstance(choice, PostprocessingChoice)
+    assert names["final_macro_f1"] == final.f1_score_timestamps().mean()
+    test = earlier["test"]
+    assert isinstance(test, AnnotatedDataset)
+    assert final.actors == test.actors
+    # the first of the options has the settings of the steps before
+    cleaned = names["cleaned"]
+    assert isinstance(cleaned, AnnotatedPredictedDataset)
+    label = cast(Callable[..., AnnotatedPredictedDataset], names["label"])
+    np.testing.assert_array_equal(
+        label(earlier["cv"], window=5, threshold=0.4).y_pred, cleaned.y_pred
+    )
+
+    smoothed, sensitive, argmax = (
+        names[name] for name in ("smoothed", "sensitive", "argmax")
+    )
+    assert isinstance(smoothed, AnnotatedPredictedDataset)
+    assert isinstance(sensitive, AnnotatedPredictedDataset)
+    assert isinstance(argmax, AnnotatedPredictedDataset)
+    assert argmax.y_pred is not None
+    # a behavior wherever the behaviors together are above 0.3
+    np.testing.assert_allclose(smoothed.y_proba.sum(axis=1), 1)
+    shown = smoothed.y_proba[:, 0] < 1 - 0.3
+    np.testing.assert_array_equal(sensitive.y_pred != 0, shown)
+    # more often than without a threshold
+    assert shown.sum() > np.count_nonzero(argmax.y_pred)
+
+
+def test_reviewing_observations_runs(
+    arena: Path,
+    trained: dict[str, object],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("rats.arrow", "observations.arrow"):
+        _ = copyfile(arena / name, tmp_path / name)
+    for name in ("videos", "static"):
+        (tmp_path / name).mkdir()
+    _ = (tmp_path / "static" / "review.js").write_text("")
+    monkeypatch.setattr(_server, "STATIC", tmp_path / "static")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.chdir(tmp_path)
+    cv = trained["cv"]
+    assert isinstance(cv, AnnotatedPredictedDataset)
+    cleaned = cv.smooth(5, "mean").discretize().clean_predictions(min_duration=2)
+    names = _run("reviewing_observations", {"cleaned": cleaned})
+
+    review, dataset = names["review"], names["dataset"]
+    assert isinstance(review, Review)
+    assert isinstance(dataset, Dataset)
+    first = QuantizedIntervalTable.from_file(tmp_path / "observations.arrow")
+    assert _rows(review.tables["annotations"]) == _rows(first)
+    assert len(review.tables["predictions"]) == len(cleaned.predictions)
+    assert "true_category" in review.tables["predictions"].columns
+    session = review._session  # pyright: ignore[reportPrivateUsage]
+    view = session.view()
+    assert view is not None
+    assert (view["table"], list(view["filters"])) == ("predictions", ["category"])
+    assert view["order"] == [{"key": "mean_probability", "descending": False}]
+
+    def corrected(column: str, value: str | int) -> QuantizedIntervalTable:
+        session.change("annotations", lambda table: table.set_value(0, column, value))
+        return review.tables["annotations"]
+
+    # the interval starts one timestamp later
+    start, stop = _bounds(first)[0]
+    shorter = dataset.with_annotations(
+        corrected("start", start + 1), category_config=_CONFIG
+    )
+    annotated = names["annotated"]
+    assert isinstance(annotated, AnnotatedDataset)
+    assert np.count_nonzero(shorter.y != annotated.y) == 1
+    with pytest.raises(ValueError, match="overlap within its timestamps"):
+        _ = dataset.with_annotations(
+            corrected("stop", stop + 5), category_config=_CONFIG
+        )
+    _ = corrected("stop", stop)
+    with pytest.raises(ValueError, match="'category' must have the categories of"):
+        _ = dataset.with_annotations(
+            corrected("category", "chasing"), category_config=_CONFIG
+        )
+
+
+def test_training_a_classifier_runs(trained: dict[str, object]) -> None:
+    names = trained
+    cv, train, extractor = names["cv"], names["train"], names["extractor"]
+    assert isinstance(cv, AnnotatedPredictedDataset)
+    assert isinstance(train, AnnotatedDataset)
+    assert cv.actors == train.actors
+    test = names["test"]
+    assert isinstance(test, AnnotatedDataset)
+    # every rat is in both sessions, and on one side with both
+    assert _animals(train) | _animals(test) == set(RATS)
+    assert not _animals(train) & _animals(test)
+    assert _counts(names["y"]) == [60, 60, 60, 60]
+    # copies are trained
+    assert not hasattr(names["classifier"], "classes_")
+    for config in (names["cfg"], names["final_cfg"]):
+        assert isinstance(config, CategoryConfig)
+        assert config.categories == ETHOGRAM
+
+    predicted_new = names["predicted_new"]
+    assert isinstance(predicted_new, PredictedDataset)
+    assert predicted_new.num_samples == 12 * 60
+    draw_all_rows = cast(_SamplingFn, names["draw_all_rows"])
+    _, labels, _ = draw_all_rows(train, cast(BaseExtractor, extractor), random_state=0)
+    assert _counts(labels) == _counts(train.y)
+
+
+def test_every_model_is_trained_on_the_same_number_of_rows_of_its_animals(
+    arena: Path, trained: dict[str, object]
+) -> None:
+    sampling_fn = cast(_SamplingFn, trained["sampling_fn"])
+    draws: list[tuple[set[tuple[int | str, int | str]], list[int]]] = []
+
+    def record(
+        dataset: AnnotatedDataset,
+        extractor: BaseExtractor,
+        *,
+        random_state: int | None = None,
+    ) -> _Drawn:
+        drawn = sampling_fn(dataset, extractor, random_state=random_state)
+        draws.append((dataset.actors, _counts(drawn[1])))
+        return drawn
+
+    with chdir(arena):
+        _ = _run(
+            "training_a_classifier",
+            {**trained, "sampling_fn": record},
+            sections=["4. Cross-validation", "5. Model", "New recordings"],
+        )
+    # the folds for the probabilities of another model are those of step 4
+    folds = cast(
+        Sequence[tuple[AnnotatedDataset, AnnotatedDataset]],
+        _prose_call("refining_predictions", "train.k_fold(", trained),
+    )
+    fitted = [part for part, _ in folds]
+    fitted += [cast(AnnotatedDataset, trained[name]) for name in ("train", "annotated")]
+    assert draws == [(dataset.actors, [60, 60, 60, 60]) for dataset in fitted]
+
+
+def test_a_classifier_without_weights_is_trained_with_a_changed_argument(
+    trained: dict[str, object],
+) -> None:
+    train = cast(AnnotatedDataset, trained["train"])
+    sampling_fn = cast(_SamplingFn, trained["sampling_fn"])
+    classifier = ensure_valid_classifier(GaussianProcessClassifier())
+    extractor = _distances_between_rats()
+    with pytest.raises(TypeError, match="unexpected keyword argument 'sample_weight'"):
+        _ = train.fit(classifier, extractor, sampling_fn)
+    _ = train.fit(classifier, extractor, sampling_fn, balance_sample_weights=False)
+
+
+def test_weights_and_balanced_class_weights_are_multiplied(
+    trained: dict[str, object],
+) -> None:
+    train = cast(AnnotatedDataset, trained["train"])
+
+    def shares(class_weight: str | None, balance: bool) -> list[float]:
+        """The share of each category in the total weight of the rows."""
+        model, _ = train.fit(
+            ensure_valid_classifier(DecisionTreeClassifier(class_weight=class_weight)),
+            _distances_between_rats(),
+            _draw_all_rows(),
+            balance_sample_weights=balance,
+            random_state=0,
+        )
+        assert isinstance(model, DecisionTreeClassifier)
+        return model.tree_.value[0, 0].round(6).tolist()
+
+    assert shares(None, balance=True) == [0.25] * 4
+    assert shares("balanced", balance=False) == [0.25] * 4
+    # the background has 600 rows, and each behavior has 120
+    assert shares("balanced", balance=True) == [0.0625, 0.3125, 0.3125, 0.3125]
+
+
+def test_several_targets_runs(several_targets: dict[str, object]) -> None:
+    labeled, train, test, cv, refined, final = (
+        several_targets[name]
+        for name in ("labeled", "train", "test", "cv", "refined", "final")
+    )
+    assert isinstance(labeled, MultiTargetDataset)
+    assert isinstance(train, MultiTargetDataset)
+    assert isinstance(test, MultiTargetDataset)
+    assert isinstance(cv, PredictedMultiTargetDataset)
+    assert isinstance(refined, PredictedMultiTargetDataset)
+    assert isinstance(final, PredictedMultiTargetDataset)
+    assert list(labeled.category_configs) == list(SCORED_CONFIGS)
+    in_session_01 = np.arange(labeled.num_samples) < labeled.num_samples // 2
+    np.testing.assert_array_equal(labeled.labeled[:, 1], in_session_01)
+    assert labeled.labeled[:, 0].all()
+    assert _animals(train) | _animals(test) == set(RATS)
+    assert not _animals(train) & _animals(test)
+    assert cv.actors == train.actors
+    assert final.actors == test.actors
+
+    # all rows of a behavior are drawn
+    drawn = cast(npt.NDArray[np.float32], several_targets["y"])
+    np.testing.assert_array_equal((drawn == 1).sum(axis=0), (train.y == 1).sum(axis=0))
+
+    # chance is around 0.5
+    assert min(f1.min() for f1 in cv.discretize().f1_score_timestamps().values()) > 0.7
+    expected = {
+        "approach": cv.target("approach")
+        .smooth(5, "mean")
+        .discretize()
+        .clean_predictions(min_duration=2, priority="mean_probability"),
+        "contact": cv.target("contact")
+        .smooth(3, "mean")
+        .discretize({"none": 0.7})
+        .clean_predictions(max_gap=2, priority=None),
+    }
+    for name, target in expected.items():
+        np.testing.assert_array_equal(refined.target(name).y_pred, target.y_pred)
+    assert several_targets["f1"] == {
+        name: target.f1_score_annotations()[1] for name, target in expected.items()
+    }
+    assert several_targets["final_f1"] == {
+        name: scores[1] for name, scores in final.f1_score_annotations().items()
+    }
+    assert several_targets["macro_f1"] == {
+        name: target.f1_score_annotations().mean() for name, target in expected.items()
+    }
+
+
+def test_several_targets_labels_a_new_recording(
+    several_targets: dict[str, object],
+) -> None:
+    new, new_labels = several_targets["new"], several_targets["new_labels"]
+    assert isinstance(new, Dataset)
+    assert isinstance(new_labels, PredictedMultiTargetDataset)
+    assert new_labels.num_samples == new.num_samples == 12 * 60
+    assert not new_labels.labeled.any()
+    assert list(new_labels.category_configs) == list(SCORED_CONFIGS)
+    contacts = several_targets["contacts"]
+    assert isinstance(contacts, QuantizedIntervalTable)
+    assert np.unique(contacts.column("category")).tolist() == [0, 1]
+    assert (contacts.stop - contacts.start + 1).sum() == new.num_samples
+
+    # the matrices of the classifier are assigned to the targets by position
+    model = cast(SharedTreesClassifier, several_targets["final_model"])
+    extractor = several_targets["extractor"]
+    assert isinstance(extractor, BaseExtractor)
+    straight, swapped = (
+        new.with_annotations({}, category_config=configs, gaps="unlabeled").predict(
+            model, extractor, category_config=configs
+        )
+        for configs in (SCORED_CONFIGS, dict(reversed(SCORED_CONFIGS.items())))
+    )
+    for name, other in (("approach", "contact"), ("contact", "approach")):
+        np.testing.assert_array_equal(
+            swapped.target(name).y_proba, straight.target(other).y_proba
+        )
+
+
+def test_folds_of_several_targets_can_lack_a_rare_contact(
+    several_targets: dict[str, object], tmp_path: Path
+) -> None:
+    rare = partly_scored_rats(tmp_path)
+    by_animal = cast(
+        Callable[[MultiTargetDataset], grouping_scope.Actor],
+        several_targets["by_animal"],
+    )
+    classifier = cast(SharedTreesClassifier, several_targets["classifier"])
+    sampling_fn = cast(_MultiTargetSamplingFn, several_targets["sampling_fn"])
+
+    def cross_predict(
+        categories: Mapping[str, Sequence[str]] | None = None,
+    ) -> PredictedMultiTargetDataset:
+        return rare.k_fold_predict(
+            3,
+            classifier,
+            actor_keypoint_extractor(),
+            sampling_fn,
+            categories=categories,
+            group_by=by_animal(rare),
+            random_state=0,
+        )
+
+    with pytest.raises(ValueError, match="category 'contact' of target"):
+        _ = cross_predict()
+    predicted = cross_predict({"approach": ["none", "approach"]})
+    scores = predicted.discretize().f1_score_timestamps()
+    assert min(score.min() for score in scores.values()) > 0.8
+
+    # without a contact in the training rows, the fit raises an error
+    without = rare.with_selection([(session, "rat_c") for session in SESSIONS])
+    with pytest.raises(ValueError, match='^target "contact": sampling_fn drew no row'):
+        _ = without.fit(classifier, actor_keypoint_extractor(), sampling_fn)
+
+
+# A kernel and landmarks like those of `extraction_pipeline`, with fewer features.
+_KERNEL_AND_LANDMARKS = """
+import numpy as np
+from vassi.postural_features import concatenate
+from vassi.postural_features.common import distance
+from vassi.postural_features.expressions.static import StaticPoint
+from vassi.postural_features.expressions.temporal import Point
+
+actor = Point("actor", 9)
+landmarks = [
+    distance(actor.select([0]), StaticPoint(name, n), cross=True).flatten()
+    for name, n in (("corners", 4), ("food", 1), ("shelter", 1))
+]
+to_recipient = distance(actor, Point("recipient", 9), cross=False).flatten()
+kernel = concatenate([actor.flatten(), to_recipient, *landmarks]).compile()
+corners = np.array([[0.0, 0.0], [9.0, 0.0], [9.0, 9.0], [0.0, 9.0]])
+food = np.array([[2.0, 3.0]])
+shelter = np.array([[7.0, 3.0]])
+"""
+
+
+def _joined(blocks: Sequence[str]) -> str:
+    return "\n\n".join(block.strip("\n") for block in blocks)
+
+
+def _search_steps(*numbers: int) -> str:
+    """The blocks of some steps of `searching_for_settings`."""
+    steps = [_blocks("searching_for_settings", f"{number}. ") for number in numbers]
+    return _joined([block for blocks in steps for block in blocks])
+
+
+def _parts_before_a_search() -> str:
+    """The parts of other guides that `searching_for_settings` names."""
+    dataset, annotated, _ = _blocks("extraction_pipeline", "1. ", "5. ")
+    return _joined(
+        [
+            _KERNEL_AND_LANDMARKS,
+            _definitions("extraction_pipeline", "build_arena_extractor"),
+            dataset,
+            annotated,
+            *_blocks("training_a_classifier", "1. "),
+        ]
+    )
+
+
+def _replaced(text: str, replacements: Mapping[str, str]) -> str:
+    for old, new in replacements.items():
+        assert old in text, old
+        text = text.replace(old, new)
+    return text
+
+
+# One process trains ten trees faster than several threads.
+_SMALL_FOREST = {
+    '"n_estimators", 100': '"n_estimators", 10',
+    '"n_jobs", -1': '"n_jobs", 1',
+}
+_SHORT_SEARCH = {
+    "num_trials=6": "num_trials=2",
+    "from_best_trials(study, 2)": "from_best_trials(study, 1)",
+    "range(100, 104)": "range(100, 102)",
+}
+
+
+@pytest.fixture
+def search_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Change to an empty folder for a script and its files."""
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def _write_rats_that_move(folder: Path) -> None:
+    """Write tracks and annotations. One keypoint of a rat moves in each behavior."""
+    observations = _observations()
+    observations.to_file(folder / "observations.arrow")
+    signals = np.zeros((len(SESSIONS) * len(RATS), _N_TIMESTAMPS, len(ETHOGRAM)))
+    for (start, stop), code in zip(
+        _bounds(observations), observations.column("category"), strict=True
+    ):
+        signals[:, start : stop + 1, code] = 5
+    write_rats(folder / "rats.arrow", _N_TIMESTAMPS, signals=signals)
+
+
+def _run_script(script: str) -> dict[str, object]:
+    """Run a script in this process, and return its names."""
+    _ = Path("search.py").write_text(script, encoding="utf-8")
+    return run_path("search.py", {"print": _checked_print(script)}, "__main__")
+
+
+def _check_search(
+    names: Mapping[str, object], *, trials: int, candidates: int, seeds: int
+) -> None:
+    """Check the trials, the comparison and the final predictions of a script."""
+    study, comparison = names["study"], names["comparison"]
+    assert isinstance(study, optuna.Study)
+    assert isinstance(comparison, SettingsComparison)
+    assert [trial.state.name for trial in study.trials] == ["COMPLETE"] * trials
+    assert study.trials[0].params == names["present"]
+    # the scores of the trials, with one column per level
+    table = pl.read_csv("search/trials.csv")
+    assert sorted(table["trial"]) == list(range(trials))
+    assert set(study.trials[0].params) <= set(table.columns)
+    levels = table.select("^f1_foreground.*$")
+    assert levels.width == 3
+    np.testing.assert_allclose(table["value"], levels.mean_horizontal())
+    # the score and the three levels of each setting
+    means = comparison.summary.filter(cast(pl.Expr, names["means"]))
+    settings = means["setting"].unique(maintain_order=True).to_list()
+    assert settings == list(cast(dict[str, object], names["settings"]))
+    assert settings[0] == "present"
+    assert len(settings) == 1 + candidates
+    assert means.height == 4 * len(settings)
+    assert means["seeds"].unique().to_list() == [seeds]
+
+    test, final = names["test"], names["final"]
+    assert isinstance(test, AnnotatedDataset | MultiTargetDataset)
+    assert isinstance(final, AnnotatedPredictedDataset | PredictedMultiTargetDataset)
+    assert final.actors == test.actors
+
+
+def test_searching_for_settings_runs(search_folder: Path) -> None:
+    _write_rats_that_move(search_folder)
+    before = _parts_before_a_search()
+    script = _joined([before, _search_steps(1, 2, 3, 4, 5, 6)])
+    script = _replaced(script, _SMALL_FOREST)
+    names = _run_script(script)
+    _check_search(names, trials=6, candidates=2, seeds=4)
+    comparison = cast(SettingsComparison, names["comparison"])
+    assert set(ETHOGRAM[1:]) <= set(comparison.summary["target"])
+    train, test = names["train"], names["test"]
+    assert isinstance(train, AnnotatedDataset)
+    assert isinstance(test, AnnotatedDataset)
+    assert not _animals(train) & _animals(test)
+
+    # a second run reads the trials and the cross-validations
+    def written() -> dict[Path, int]:
+        return {file: file.stat().st_mtime_ns for file in Path("comparison").iterdir()}
+
+    files = written()
+    assert len(files) == 3 * 4
+    again = _run_script(script)
+    _check_search(again, trials=6, candidates=2, seeds=4)
+    repeated = cast(SettingsComparison, again["comparison"])
+    assert repeated.scores.equals(comparison.scores)
+    assert written() == files
+
+    # a wider range and more trials continue the search, another fixed value does not
+    search = _joined([before, _search_steps(1, 2, 3)])
+    longer = {
+        '"min_samples_leaf", 1, 20': '"min_samples_leaf", 1, 40',
+        "num_trials=6": "num_trials=7",
+    }
+    study = _run_script(_replaced(search, {**_SMALL_FOREST, **longer}))["study"]
+    assert isinstance(study, optuna.Study)
+    assert len(study.trials) == 7
+    with pytest.raises(ValueError, match="^trial 0 .* no longer gives the settings"):
+        _ = _run_script(search)
+
+    # the function of a trial also works for a choice without new models
+    probabilities = np.random.default_rng(0).dirichlet(np.ones(4), train.num_samples)
+    predicted = train.with_predictions(
+        probabilities, category_config=train.category_config
+    )
+    options = cast(list[dict[str, object]], names["options"])
+    choice = choose_postprocessing(
+        {0: predicted, 1: predicted},
+        cast(Callable[..., AnnotatedPredictedDataset], names["label"]),
+        options,
+        k=2,
+        scoring_function=macro_f1_foreground_all_levels,
+        params=cast(ParamsPipeline, names["params"]),
+        group_by=cast(
+            Callable[[AnnotatedDataset], grouping_scope.Actor], names["by_animal"]
+        )(train),
+    )
+    assert choice.option in options
+
+
+def _keywords(script: str, function: str) -> dict[str | None, str]:
+    """The keyword arguments with which a script calls a function."""
+    (call,) = [
+        node
+        for node in ast.walk(ast.parse(script))
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == function
+    ]
+    return {keyword.arg: ast.unparse(keyword.value) for keyword in call.keywords}
+
+
+def test_the_comparison_of_settings_has_the_arguments_of_the_search() -> None:
+    script = _search_steps(3, 5)
+    search = _keywords(script, "run_optuna_hyperparameter_search")
+    comparison = _keywords(script, "compare_settings")
+    for argument in (
+        "k",
+        "group_by",
+        "sampling_function_factory",
+        "postprocessing_function",
+        "postprocessing_options",
+        "scoring_function",
+    ):
+        assert search[argument] == comparison[argument]
+
+
+@pytest.mark.parametrize("sections", [("1. ", "2. "), ("Several targets",)])
+def test_a_search_uses_every_setting(sections: tuple[str, ...]) -> None:
+    """The search reads the classifier and the weights itself. Step 6 has to do it."""
+    blocks = _blocks("searching_for_settings", *sections, "6. ")
+    script = ast.parse(_joined(blocks))
+    (search_params,) = [
+        node
+        for node in script.body
+        if isinstance(node, ast.ClassDef) and node.name == "SearchParams"
+    ]
+    added = {
+        ast.unparse(field.target)
+        for field in search_params.body
+        if isinstance(field, ast.AnnAssign)
+    }
+    read = {
+        node.attr
+        for node in ast.walk(script)
+        if isinstance(node, ast.Attribute) and ast.unparse(node.value) == "params"
+    }
+    assert added
+    assert read >= {"params_classifier", "balance_sample_weights", *added}
+
+
+def test_a_search_with_several_worker_processes_runs(search_folder: Path) -> None:
+    _write_rats_that_move(search_folder)
+    (loading_function,) = _blocks("searching_for_settings", "Several worker processes")
+    guard, workers = (
+        _prose_code("searching_for_settings", start) for start in ("if ", "n_jobs=2")
+    )
+    # the changes that the guide lists
+    calls = _replaced(
+        _search_steps(3, 4, 5, 6),
+        {
+            **_SHORT_SEARCH,
+            "    train,\n": "    load_train,\n",
+            "    k=2,\n": f"    k=2,\n    {workers},\n",
+        },
+    )
+    for argument in ("load_train,", f"{workers},"):
+        assert calls.count(argument) == 2
+    script = _joined(
+        [
+            _parts_before_a_search(),
+            _replaced(_search_steps(1, 2), _SMALL_FOREST),
+            loading_function,
+            f"{guard}\n{indent(calls, '    ')}",
+        ]
+    )
+    _ = Path("search.py").write_text(script, encoding="utf-8")
+    # a separate process, because the workers import the script
+    done = subprocess.run(
+        [sys.executable, "search.py"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=300,
+    )
+    assert done.returncode == 0, done.stderr
+    # the same script reads the results
+    _check_search(_run_script(script), trials=2, candidates=1, seeds=2)
+
+
+@pytest.mark.parametrize("one_model_per_target", [False, True])
+def test_searching_for_settings_of_several_targets_runs(
+    search_folder: Path, one_model_per_target: bool
+) -> None:
+    write_partly_scored_rats(search_folder, without_contact=[])
+    settings, *functions = _blocks("searching_for_settings", "Several targets")
+    script = _joined(
+        [
+            _KERNEL_AND_LANDMARKS,
+            _definitions("extraction_pipeline", "build_arena_extractor"),
+            _definitions("training_a_classifier", "by_animal"),
+            *_blocks("several_targets", "1. "),
+            _definitions("several_targets", "SIZES", "sampling_fn", "clean"),
+            settings,
+            *functions,
+            _definitions("searching_for_settings", "build_extractor"),
+            _search_steps(3, 4, 5, 6),
+        ]
+    )
+    changes = {
+        **_SHORT_SEARCH,
+        "sklearn.ensemble": "vassi.optimization",
+        "RandomForestClassifier": "SharedTreesClassifier",
+    }
+    if one_model_per_target:
+        # the changes that `several_targets` lists
+        (class_for_one_target,) = _blocks("several_targets", "Search for better")
+        changes |= {
+            "SharedTreesClassifier": "OneClassifierPerTarget",
+            "trees-max_depth": "trees-forest-max_depth",
+            settings.strip("\n"): class_for_one_target,
+        }
+    names = _run_script(_replaced(script, changes))
+    _check_search(names, trials=2, candidates=1, seeds=2)
+    comparison = cast(SettingsComparison, names["comparison"])
+    assert {"approach/approach", "contact/contact"} <= set(comparison.summary["target"])
+    of_model = OneClassifierPerTarget if one_model_per_target else SharedTreesClassifier
+    assert isinstance(names["model"], of_model)
+
+
+def test_an_animal_in_two_groups_is_on_both_sides_without_a_grouping(
+    rats: Dataset,
+) -> None:
+    annotated = rats.with_annotations(
+        extract_observations(rats, column="behavior"), category_config=_CONFIG
+    )
+    train, test = annotated.split(0.67, random_state=0)
+    assert _animals(train) & _animals(test)
+
+
+def test_rows_toward_a_held_out_rat_give_away_labels_alike_in_both_directions(
+    rats: Dataset,
+) -> None:
+    extractor = _distances_between_rats()
+    draw_all_rows = _draw_all_rows()
+    annotated = rats.with_annotations(
+        _random_mutual_labels(ETHOGRAM, seed=0), category_config=_CONFIG
+    )
+    names = _run(
+        "training_a_classifier", {"annotated": annotated}, sections=["1. Split"]
+    )
+    train, test = names["train"], names["test"]
+    assert isinstance(train, AnnotatedDataset)
+    assert isinstance(test, AnnotatedDataset)
+
+    def select(dataset: AnnotatedDataset) -> AnnotatedDataset:
+        selected = _prose_call(
+            "training_a_classifier", "dataset.with_selection(", {"dataset": dataset}
+        )
+        assert isinstance(selected, AnnotatedDataset)
+        return selected
+
+    def draw_selected_rows(
+        dataset: AnnotatedDataset,
+        extractor: BaseExtractor,
+        *,
+        random_state: int | None = None,
+    ) -> _Drawn:
+        return draw_all_rows(select(dataset), extractor, random_state=random_state)
+
+    def cross_validated_score(sampling_fn: _SamplingFn) -> float:
+        predicted = annotated.k_fold_predict(
+            3,
+            ensure_valid_classifier(DecisionTreeClassifier()),
+            extractor,
+            sampling_fn,
+            group_by=grouping_scope.Actor({rat: rat for rat in RATS}),
+            random_state=0,
+        )
+        return float(predicted.discretize().f1_score_timestamps().mean())
+
+    assert select(train).num_samples == train.num_samples / 2
+    # the labels are random: chance is 1 of 4
+    assert _test_score(train, test, extractor, draw_all_rows) == 1.0
+    assert _test_score(train, test, extractor, draw_selected_rows) < 0.35
+    assert cross_validated_score(draw_all_rows) == 1.0
+    assert cross_validated_score(draw_selected_rows) < 0.35
+
+
+def test_the_selection_of_several_targets_leaves_out_rows_toward_held_out_rats(
+    tmp_path: Path,
+) -> None:
+    write_rats(tmp_path / "rats.arrow", _N_TIMESTAMPS)
+    for seed, (name, config) in enumerate(SCORED_CONFIGS.items()):
+        table = _random_mutual_labels(config.categories, seed=seed)
+        table.to_file(tmp_path / f"{name}.arrow")
+    names = _functions("training_a_classifier", "by_animal")
+    with chdir(tmp_path):
+        _ = _run("several_targets", names, sections=["1. Dataset and test side"])
+    labeled, train, test = names["labeled"], names["train"], names["test"]
+    assert isinstance(labeled, MultiTargetDataset)
+    assert isinstance(train, MultiTargetDataset)
+    assert isinstance(test, MultiTargetDataset)
+    extractor = _distances_between_rats()
+    # a full tree repeats the label of a row with the same distance
+    classifier = OneClassifierPerTarget(
+        ensure_valid_classifier(DecisionTreeClassifier(random_state=0))
+    )
+    draws = _definitions("several_targets", "SIZES", "sampling_fn")
+    selection = _prose_code("several_targets", "dataset.with_selection(")
+
+    def scores(draws: str) -> list[float]:
+        """The macro-F1 of a cross-validation and of the final model."""
+        exec(draws, names)
+        sampling_fn = cast(_MultiTargetSamplingFn, names["sampling_fn"])
+        cv = labeled.k_fold_predict(
+            3,
+            classifier,
+            extractor,
+            sampling_fn,
+            group_by=grouping_scope.Actor({rat: rat for rat in RATS}),
+            random_state=0,
+        )
+        model, configs = train.fit(classifier, extractor, sampling_fn, random_state=0)
+        final = test.predict(model, extractor, category_config=configs)
+        return [
+            float(of_target.mean())
+            for predicted in (cv, final)
+            for of_target in predicted.discretize().f1_score_timestamps().values()
+        ]
+
+    # the labels are random: chance is 1 of 2
+    assert min(scores(draws)) > 0.9
+    selected = draws.replace("return dataset.", f"return {selection}.")
+    assert selected != draws
+    assert max(scores(selected)) < 0.6
+
+
+def test_a_held_out_neighbor_gives_away_labels_unless_groups_stay_whole(
+    arena: Path,
+) -> None:
+    individuals = Dataset.from_file(arena / "rats.arrow", element_type="individual")
+    codes = np.random.default_rng(0).integers(0, 4, (len(SESSIONS), _N_TIMESTAMPS, 4))
+    matrices = individuals.distance_matrix("keypoints")
+    # two rats that are nearest to each other have the same random label
+    rows = [
+        (t, t, session, rat, rat, ETHOGRAM[codes[s, t, i + neighbor]])
+        for s, session in enumerate(SESSIONS)
+        for rat, i in cast(dict[str, int], matrices[session].individuals).items()
+        for t, neighbor in enumerate(matrices[session].nearest(1)[1][:, i, 0])
+    ]
+    observations = dyad_intervals(rows).select_metadata_columns(
+        ["group", "actor", "category"]
+    )
+    annotated = individuals.with_annotations(observations, category_config=_CONFIG)
+    extractor = NeighborExtractor(
+        _distances_between_rats(), keypoint_key="keypoints", k=1
+    )
+
+    def score(group_by: grouping_scope.Actor | grouping_scope.Group) -> float:
+        train, test = annotated.split(0.67, group_by=group_by, random_state=0)
+        return _test_score(train, test, extractor, _draw_all_rows())
+
+    assert score(grouping_scope.Actor({rat: rat for rat in RATS})) > 0.6
+    by_group = grouping_scope.Group({group: group for group, _ in annotated.actors})
+    assert score(by_group) < 0.35
+
+
+def _random_mutual_labels(
+    categories: Sequence[str], *, seed: int
+) -> QuantizedIntervalTable:
+    """A random label at each timestamp, the same in both directions of a dyad."""
+    pairs = [(session, a, b) for session in SESSIONS for a, b in combinations(RATS, 2)]
+    codes = np.random.default_rng(seed).integers(
+        0, len(categories), (len(pairs), _N_TIMESTAMPS)
+    )
+    rows = [
+        (t, t, session, actor, recipient, categories[int(code)])
+        for (session, a, b), series in zip(pairs, codes, strict=True)
+        for actor, recipient in ((a, b), (b, a))
+        for t, code in enumerate(series)
+    ]
+    return dyad_intervals(rows, categories)
+
+
+def _distances_between_rats() -> KernelExtractor:
+    kernel = distance(Point("actor", 9), Point("recipient", 9), cross=False).compile()
+    return KernelExtractor(
+        kernel,
+        actor_sources={"keypoints": "actor"},
+        recipient_sources={"keypoints": "recipient"},
+    )
+
+
+def _draw_all_rows() -> _SamplingFn:
+    """The function of `training_a_classifier` that draws every row."""
+    functions = _functions("training_a_classifier", "all_rows", "draw_all_rows")
+    return cast(_SamplingFn, functions["draw_all_rows"])
+
+
+def _test_score(
+    train: AnnotatedDataset,
+    test: AnnotatedDataset,
+    extractor: BaseExtractor,
+    sampling_fn: _SamplingFn,
+) -> float:
+    """The macro-F1 on ``test`` of a tree that is trained on ``train``."""
+    classifier = ensure_valid_classifier(DecisionTreeClassifier())
+    model, config = train.fit(classifier, extractor, sampling_fn, random_state=0)
+    predicted = test.predict(model, extractor, category_config=config).discretize()
+    return float(predicted.f1_score_timestamps().mean())
+
+
+def test_a_category_without_rows_is_skipped_by_a_draw(
+    tmp_path: Path,
+) -> None:
+    labeled = partly_scored_rats(tmp_path)
+    unscored = labeled.with_selection([("session_02", "rat_a")])
+    _, labels, _ = unscored.sample_by_categories(
+        {"approach": {"approach": 5}, "contact": {"contact": 1.0, "none": 5}},
+        actor_keypoint_extractor(),
+        random_state=0,
+    )
+    assert labels.shape == (5, 2)
+    assert np.isnan(labels[:, 1]).all()
+    assert len(unscored.target("contact").num_samples_by_category()) < 2
+
+
+def test_a_model_has_the_categories_of_its_training_rows(
+    rats: Dataset,
+) -> None:
+    observations = dyad_intervals([(0, 9, *_A_TO_B, "approach")])
+    annotated = rats.with_annotations(observations, category_config=_CONFIG)
+    extractor = actor_keypoint_extractor()
+
+    def fit(*categories: str) -> tuple[Classifier, CategoryConfig]:
+        def draw(
+            dataset: AnnotatedDataset,
+            extractor: BaseExtractor,
+            *,
+            random_state: int | None,
+        ) -> _Drawn:
+            drawn, _ = dataset.sampler(random_state=random_state).sample_by_categories(
+                dict.fromkeys(categories, 5), extractor
+            )
+            return drawn
+
+        classifier = ensure_valid_classifier(DecisionTreeClassifier())
+        return annotated.fit(classifier, extractor, draw, random_state=0)
+
+    with pytest.raises(ValueError, match="^sampling_fn drew no row of 'attack'"):
+        _ = fit("background", "approach", "attack")
+    model, config = fit("background", "approach")
+    with pytest.raises(ValueError, match="^the result of predict_proba has shape "):
+        _ = annotated.predict(model, extractor, category_config=_CONFIG)
+    predicted = annotated.predict(model, extractor, category_config=config)
+    assert predicted.num_samples == annotated.num_samples
+
+
+def test_probabilities_of_other_actors_or_targets_attach_without_an_error() -> None:
+    both = multi_target_dataset_two_cages()
+    configs = both.category_configs
+    exact = np.eye(2)[both.with_selection([("cage_1", "resident")]).y.astype(np.int64)]
+    other = both.with_selection([("cage_2", "intruder")]).with_predictions(
+        {name: exact[:, column] for column, name in enumerate(configs)},
+        category_config=configs,
+    )
+    assert other.actors == {("cage_2", "intruder")}
+
+    class Swapped(OneClassifierPerTarget):
+        @override
+        def predict_proba(
+            self, X: npt.NDArray[np.float64]
+        ) -> list[npt.NDArray[np.float64]]:
+            return super().predict_proba(X)[::-1]
+
+    extractor = keypoint_kernel_extractor()
+    X, y, _ = both.sample_by_categories(
+        {
+            name: dict.fromkeys(config.categories, 1.0)
+            for name, config in configs.items()
+        },
+        extractor,
+        random_state=0,
+    )
+    straight, swapped = (
+        both.predict(
+            build(ensure_valid_classifier(DecisionTreeClassifier(random_state=0))).fit(
+                X, y
+            ),
+            extractor,
+            category_config=configs,
+        )
+        for build in (OneClassifierPerTarget, Swapped)
+    )
+    approach, contact = (straight.target(name).y_proba for name in configs)
+    assert not np.array_equal(approach, contact)
+    np.testing.assert_array_equal(swapped.target("approach").y_proba, contact)
+    np.testing.assert_array_equal(swapped.target("contact").y_proba, approach)
+
+
+def test_sampling_draws_labeled_rows() -> None:
+    annotated = sparsely_annotated_dataset_two_cages()
+    names = _run(
+        "sampling",
+        {"np": np, "annotated": annotated},
+        sections=["Unlabeled timestamps"],
+    )
+
+    idx = names["idx"]
+    assert isinstance(idx, np.ndarray)
+    assert idx.size == 8
+    assert annotated.labeled[idx].all()
+
+
+def test_undefined_rows_become_a_category_if_the_ethogram_lists_them(
+    rats: Dataset,
+) -> None:
+    categories = [*ETHOGRAM, "undefined"]
+    rows = [(5, 12, *_A_TO_B, "approach"), (30, 40, *_A_TO_B, "undefined")]
+    listed = rats.with_annotations(
+        dyad_intervals(rows, categories),
+        category_config=CategoryConfig(categories, background="background"),
+        gaps="unlabeled",
+    )
+    dropped = rats.with_annotations(
+        dyad_intervals(rows[:1]), category_config=_CONFIG, gaps="unlabeled"
+    )
+    assert listed.num_samples_by_category() == {"approach": 8, "undefined": 11}
+    assert dropped.num_samples_by_category() == {"approach": 8}
+
+
+def test_densify_fills_a_scored_window(rats: Dataset) -> None:
+    observations = dyad_intervals(
+        [
+            (5, 12, *_A_TO_B, "approach"),
+            (30, 40, *_A_TO_B, "attack"),
+            (60, 70, *_B_TO_A, "following"),
+        ]
+    )
+    defaults: dict[str, int | float | str] = {"category": "background"}
+    # the interval that crosses the window is cut, and the dyad outside has no row
+    filled = observations.densify(_DYAD, within=(10, 49), defaults=defaults)
+    assert _bounds(filled) == [(10, 12), (13, 29), (30, 40), (41, 49)]
+    annotated = rats.with_annotations(filled, category_config=_CONFIG, gaps="unlabeled")
+    assert annotated.num_samples_by_category() == {
+        "background": 26,
+        "approach": 3,
+        "attack": 11,
+    }
+
+    # the categories of a table of windows are not read
+    windows = dyad_intervals(
+        [(10, 49, *_A_TO_B, "background"), (0, 20, *_B_TO_A, "background")]
+    ).select_metadata_columns(_DYAD)
+    per_dyad = observations.densify(_DYAD, within=windows, defaults=defaults)
+    assert _bounds(per_dyad) == [*_bounds(filled), (0, 20)]
+
+
+def test_attached_bouts_label_unscored_time_and_have_no_background(
+    rats: Dataset,
+) -> None:
+    observations = dyad_intervals(
+        [
+            (0, 12, *_A_TO_B, "approach"),
+            (13, 20, *_A_TO_B, "background"),
+            (30, 40, *_A_TO_B, "approach"),
+        ]
+    )
+    columns = [*_DYAD, "category"]
+    bouts, _ = observations.aggregate(
+        20, columns, background=("category", "background")
+    )
+    with pytest.raises(ValueError, match="bout_id"):
+        _ = rats.with_annotations(bouts, category_config=_CONFIG, gaps="unlabeled")
+    annotated = rats.with_annotations(
+        bouts.select_metadata_columns(columns),
+        category_config=_CONFIG,
+        gaps="unlabeled",
+    )
+    # 0 to 40 in one piece, with the unscored 21 to 29
+    assert annotated.num_samples_by_category() == {"approach": 41}
+
+
+def test_actors_of_one_target_select_the_same_rows_in_all() -> None:
+    both = predicted_multi_target_dataset_two_cages()
+    for side in both.target("approach").split(0.5, random_state=0):
+        selected = both.with_selection(side.actors)
+        assert selected.actors == side.actors
+        # all targets have one matrix, and no two of its rows are equal
+        for name in both.category_configs:
+            np.testing.assert_array_equal(selected.target(name).y_proba, side.y_proba)
+
+
+def test_resolving_one_target_leaves_overlaps_in_the_other() -> None:
+    single = annotated_dataset_three_actors()
+    config = single.category_config
+    observations = single.annotations.select_metadata_columns([*_DYAD, "category"])
+    names = ["approach", "contact"]
+    # every actor is predicted toward both others all the time
+    foreground = np.tile([0.1, 0.9], (single.num_samples, 1))
+    predicted = (
+        dataset_three_actors()
+        .with_annotations(
+            dict.fromkeys(names, observations),
+            category_config=dict.fromkeys(names, config),
+        )
+        .with_predictions(
+            dict.fromkeys(names, foreground),
+            category_config=dict.fromkeys(names, config),
+        )
+        .discretize()
+    )
+    resolved = predicted.map_targets(
+        lambda name, target: target.clean_predictions(
+            priority="duration" if name == "approach" else None
+        )
+    )
+    counts = {
+        name: resolved.target(name).num_samples_by_predicted_category()["approach"]
+        for name in names
+    }
+    assert counts == {"approach": 24, "contact": 48}
+
+
+def test_a_target_without_labels_scores_zero_division() -> None:
+    dense = multi_target_dataset_two_cages()
+    configs = dense.category_configs
+    tables = {
+        name: dense.target(name).annotations.select_metadata_columns(
+            [*_DYAD, "category"]
+        )
+        for name in configs
+    }
+    in_cage_1 = np.flatnonzero(tables["contact"].column("group") == 0)
+    tables["contact"] = tables["contact"].select_indices(in_cage_1)
+    exact = {
+        name: np.eye(2)[dense.y[:, column].astype(np.int64)]
+        for column, name in enumerate(configs)
+    }
+    cage_2 = (
+        dataset_two_cages()
+        .with_annotations(tables, category_config=configs, gaps="unlabeled")
+        .with_predictions(exact, category_config=configs)
+        .discretize()
+        .with_selection([("cage_2", "resident"), ("cage_2", "intruder")])
+    )
+    assert cage_2.labeled.any(axis=0).tolist() == [True, False]
+    for score in (
+        cage_2.f1_score_timestamps,
+        cage_2.f1_score_annotations,
+        cage_2.f1_score_predictions,
+    ):
+        assert score()["approach"].tolist() == [1.0, 1.0]
+        assert score()["contact"].tolist() == [0.0, 0.0]
+        assert score(zero_division=1.0)["contact"].tolist() == [1.0, 1.0]
+
+
+@pytest.mark.parametrize(
+    "mode,n_behaviors,keeps_sum",
+    [
+        ("mean", 1, True),
+        ("mean", 3, True),
+        ("median", 1, True),
+        ("median", 3, False),
+        ("min", 1, False),
+        ("max", 1, False),
+        (("quantile", 0.25), 1, False),
+    ],
+)
+def test_background_threshold_needs_probabilities_that_sum_to_one(
+    mode: Literal["mean", "median", "min", "max"] | tuple[Literal["quantile"], float],
+    n_behaviors: int,
+    keeps_sum: bool,
+) -> None:
+    dataset = dataset_two_cages()
+    background = np.random.default_rng(0).random((dataset.num_samples, 1))
+    shares = np.random.default_rng(1).dirichlet(
+        np.ones(n_behaviors), dataset.num_samples
+    )
+    smoothed = dataset.with_predictions(
+        np.hstack([background, (1 - background) * shares]),
+        category_config=CategoryConfig(
+            ETHOGRAM[: n_behaviors + 1], background="background"
+        ),
+    ).smooth(5, mode)
+    predicted = smoothed.discretize({"background": 1 - 0.3}).y_pred
+    assert predicted is not None
+    behaviors = smoothed.y_proba[:, 1:].sum(axis=1)
+    assert np.allclose(behaviors + smoothed.y_proba[:, 0], 1) == keeps_sum
+    assert np.array_equal(predicted != 0, behaviors > 0.3) == keeps_sum

@@ -1,28 +1,29 @@
-# Read the Docs configuration file
-# See https://docs.readthedocs.io/en/stable/config-file/v2.html for details
-
-# Required
 version: 2
 
-# Set the OS, Python version, and other tools you might need
 build:
-  os: ubuntu-24.04
+  os: ubuntu-26.04
   tools:
     python: "3.12"
+    rust: "1.96"
+    nodejs: "24"
+  apt_packages:
+    - llvm-22-dev
+    # skia-python, which draws the video of the live example, needs both
+    - libegl1
+    - libgl1
   jobs:
+    install:
+      - pip install uv
+      # The pages import vassi. A build without optimization needs less time.
+      - >-
+        UV_PROJECT_ENVIRONMENT=$READTHEDOCS_VIRTUALENV_PATH
+        MATURIN_PEP517_ARGS="--profile dev" CARGO_PROFILE_DEV_DEBUG=0
+        uv sync --locked --no-default-groups --group docs
     pre_build:
-      - sphinx-apidoc -f -e -o docs/source/ src/vassi
+      # The live example in the guide on the review of observations
+      - npm --prefix frontend ci
+      - npm --prefix frontend run build
+      - python docs/review_example.py
 
-# Build documentation in the "docs/" directory with Sphinx
 sphinx:
   configuration: docs/conf.py
-
-# Optionally, but recommended,
-# declare the Python requirements required to build your documentation
-# See https://docs.readthedocs.io/en/stable/guides/reproducible-builds.html
-python:
-  install:
-    - method: pip
-      path: .
-      extra_requirements:
-        - docs

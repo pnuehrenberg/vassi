@@ -1,0 +1,33 @@
+[package]
+name = "containers"
+description = "Individuals, dyads, groups and datasets with annotations and predictions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+python = [
+    "dep:pyo3",
+    "dep:numpy",
+    "dep:py_backed_ndarray",
+    "columnar_store/python",
+    "trajectory/python",
+    "tabular_intervals/python",
+    "postural_features/python",
+]
+
+[dependencies]
+columnar_store = { workspace = true }
+ndarray = { workspace = true, features = ["rayon"] }
+postural_features = { workspace = true }
+rand = "0.8"
+rayon = { workspace = true }
+tabular_intervals = { workspace = true }
+trajectory = { workspace = true }
+
+numpy = { workspace = true, optional = true }
+py_backed_ndarray = { workspace = true, optional = true }
+pyo3 = { workspace = true, optional = true }
