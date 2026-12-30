@@ -8,10 +8,17 @@ This page trains a classifier on a small dataset that comes with vassi. The data
 two cages with two animals each, tracked for eight timestamps. The script also uses
 scikit-learn. :doc:`installation` describes how to install both.
 
-Copy the Python blocks into one file, from top to bottom, and run it with
-``python <file>``. You can also copy each block into a cell of a notebook, for example in
-JupyterLab, and run the cells in this order. JupyterLab has to run in the same environment
-as vassi, see :ref:`check`. The other blocks on this page show the output.
+Copy the Python blocks into one file, from top to bottom, and save it as ``first_script.py`` in
+the folder of your project. In the terminal, go to this folder with ``cd``, and run:
+
+.. code-block:: bash
+
+   uv run python first_script.py
+
+In another active environment, the command is ``python first_script.py``. You can also copy each
+block into a cell of a notebook in JupyterLab, and run the cells in this order. JupyterLab has
+to run in the same environment as vassi, see :ref:`notebooks`. The other blocks on this page
+show the output.
 
 Tracks
 ------
@@ -193,6 +200,10 @@ intervals, in this order. The values of a line follow the order of
 the classifier is, because both cages have the same tracks.
 :doc:`guides/refining_predictions` explains the three scores. It also shows how to choose
 settings such as the three timestamps of ``smooth`` without the test animals.
+
+On Windows, add ``-X utf8`` if you write the output into a file, for example
+``uv run python -X utf8 first_script.py > output.txt``. Otherwise, Python can raise
+``UnicodeEncodeError``, because the default encoding lacks the lines of the table.
 
 Your own data
 -------------

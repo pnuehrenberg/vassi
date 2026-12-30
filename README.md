@@ -15,30 +15,32 @@ reference.
 
 ## Installation
 
-vassi needs a computer with Linux and a processor from Intel or AMD. It was not tested on
-macOS or Windows. Your computer compiles vassi, and needs Rust, LLVM 22 and a C compiler for
-it. conda installs them without administrator rights:
+In a project with [uv](https://docs.astral.sh/uv/), run:
 
 ```bash
-conda create -n vassi --override-channels -c conda-forge python=3.12 rust "llvmdev=22.*" c-compiler binutils
-conda activate vassi
-pip install vassi
-pip install scikit-learn
+uv add vassi
 ```
 
-The third command takes about 5 minutes. scikit-learn is for the classifiers.
+In any other environment with Python 3.12 or later, run:
 
-If you do not have conda, start with step 1 under
-[Installation with conda](https://vassi.readthedocs.io/en/latest/installation.html#installation-with-conda).
-The page also describes the installation with `apt`, a check, updates, and solutions to
-common problems. On a computing cluster, start with
-[the modules of the cluster](https://vassi.readthedocs.io/en/latest/installation.html#install-from-source-on-a-cluster)
-instead.
+```bash
+pip install vassi
+```
+
+This works on Windows and Linux with a processor from Intel or AMD, and on macOS 12 or later
+with a processor from Apple (M1 or later). If you do not have an environment yet, the page
+[Installation](https://vassi.readthedocs.io/en/latest/installation.html) has the commands for
+uv, conda and plain Python. It also describes a check, optional packages, and Windows
+with an ARM processor. For a computing cluster, read
+[Computing clusters](https://vassi.readthedocs.io/en/latest/clusters.html). For other
+computers, such as a Mac with an Intel processor, read
+[Build from source](https://vassi.readthedocs.io/en/latest/build_from_source.html).
 
 ## Example
 
 The script uses a small dataset that comes with vassi. It has two cages with two animals
-each, tracked for eight timestamps.
+each, tracked for eight timestamps. The script also needs scikit-learn. Install it with
+`uv add scikit-learn` or `pip install scikit-learn`.
 
 ```python
 from sklearn.ensemble import RandomForestClassifier
@@ -101,8 +103,7 @@ the reference, with instructions for the agent.
 ## Problems and questions
 
 Please open an [issue](https://github.com/pnuehrenberg/vassi/issues). If the installation
-fails, read
-[Problems of the build](https://vassi.readthedocs.io/en/latest/installation.html#problems-of-the-build)
+fails, read [Problems](https://vassi.readthedocs.io/en/latest/problems_and_updates.html#problems)
 first. To change vassi, open a pull request.
 [CONTRIBUTING.md](https://github.com/pnuehrenberg/vassi/blob/main/CONTRIBUTING.md) describes
 the steps.

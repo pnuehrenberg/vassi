@@ -12,40 +12,65 @@ the login node, in your home folder.
 Installation on the login node
 ------------------------------
 
-Follow the steps under :ref:`install-from-source-on-a-cluster`. Before you start, check
-Python and the free space:
+Run ``ldd --version``. The first line ends with the version of glibc, the C library of the
+system. Then run ``uname -m``. It prints ``aarch64`` if the cluster has an ARM processor. With
+an older version than 2.28, or with an ARM processor, follow :ref:`build-with-modules`. With
+version 2.28 or later, for example on Rocky Linux 8, follow these steps:
 
-- **Python.** vassi needs Python 3.12 or later, from a module or from conda.
-  ``module avail python`` lists the modules, and ``module load`` activates one.
-- **Space.** The installation needs about 6 GB, most of it for conda. If your home folder is
-  too small, use a larger folder that is not deleted regularly. Replace ``~/miniforge3`` in
-  all commands by a folder there. Before you run ``pip``, also move the downloads of ``pip``
-  and of the build:
+1. `Install uv <https://docs.astral.sh/uv/getting-started/installation/#standalone-installer>`_ with the command for Linux.
+   Then log out and log in again. If you use conda, run the commands under
+   :ref:`installation-with-conda`, which need about 2 GB, and continue with step 4.
 
-  .. code-block:: bash
+2. Check the free space in your home folder. The installation needs about 1 GB. If your home
+   folder is too small, use a larger folder that is not deleted regularly. In this case, run
+   these two lines, and also write them into the file :ref:`env.sh <env-sh>`:
 
-     export PIP_CACHE_DIR=/path/to/large/folder/pip
-     export CARGO_HOME=/path/to/large/folder/cargo
+   .. code-block:: bash
+
+      export UV_CACHE_DIR=/path/to/large/folder/uv-cache
+      export UV_PYTHON_INSTALL_DIR=/path/to/large/folder/uv-python
+
+   Then go to the larger folder with ``cd /path/to/large/folder``.
+
+3. Run the commands under :ref:`installation-with-uv`.
+
+4. Run the :ref:`check <check>`.
 
 .. _env-sh:
 
 A file for the modules and the environment
 ------------------------------------------
 
-A job starts in a new shell, without your modules and without the environment. Write the
-commands that load both into a file ``env.sh`` in your home folder, with the modules first.
-Leave out the ``module load`` lines if you do not use modules:
+A job starts without the environment and without your modules. Write the command that
+activates the environment into a file ``env.sh`` in your home folder. For a project with uv,
+this is:
 
 .. code-block:: bash
 
-   module load rust/1.89
-   module load gcc/14
+   source ~/my-project/.venv/bin/activate
+
+If your project is in another folder, replace ``~/my-project`` by its path.
+
+With conda, the file is:
+
+.. code-block:: bash
+
    . ~/miniforge3/etc/profile.d/conda.sh
    conda activate vassi
 
-A module for LLVM or Python has to be loaded in every job, because vassi needs both when a
-script runs. If you use a virtual environment, activate it in place of the conda
-environment. After you log in, run ``source ~/env.sh``. The jobs below do the same.
+If you use modules, write their ``module load`` lines first. With a module for Python and a
+virtual environment, the file is for example:
+
+.. code-block:: bash
+
+   module load python/3.12
+   source ~/vassi-env/bin/activate
+
+A module for Python has to be loaded in every job. After a build from source, this is also the
+case for a module for LLVM, because vassi needs it when a script runs.
+
+After you log in, run ``source ~/env.sh``. The jobs below do the same. ``python`` then starts
+the Python of the environment, also without ``uv run``.
 
 A SLURM job
 -----------
@@ -77,16 +102,16 @@ time. For this, ``mpiexec`` starts your script several times, and the package mp
 connects the copies. You need this only for a search that is too slow on one node.
 
 mpi4py uses the MPI library of the cluster. Load its module, and install mpi4py on the
-login node:
+login node, in the folder of your project:
 
 .. code-block:: bash
 
-   source ~/env.sh
    module load openmpi
-   pip install mpi4py
+   uv add mpi4py
 
-The name of the module can be different. ``module avail mpi`` lists the modules. Add the
-line with ``module load`` to ``env.sh``. Without the module, ``import mpi4py.MPI`` raises
+In another active environment, the last command is ``pip install mpi4py``. The name of the
+module can be different. ``module avail mpi`` lists the modules. Add the line with
+``module load`` to ``env.sh``. Without the module, ``import mpi4py.MPI`` raises
 ``RuntimeError: cannot load MPI library``, or an ``ImportError`` that names the library.
 
 Save these lines as ``check_mpi.py``. They print the index of each process, the number of

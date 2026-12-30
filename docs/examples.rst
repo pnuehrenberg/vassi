@@ -41,19 +41,23 @@ transparent shapes show both animals at earlier timestamps.
 Run an example
 --------------
 
-Activate the environment in which vassi is installed. If the command ``git`` is missing, run
-``conda install -c conda-forge git`` or ``sudo apt install git``. Then run:
+If the command ``git`` is missing, install it from
+`git-scm.com <https://git-scm.com/downloads>`_. In the folder of your project with uv, run:
 
 .. code-block:: bash
 
    git clone https://github.com/pnuehrenberg/vassi.git
-   pip install jupyterlab ipywidgets matplotlib scikit-learn xgboost
-   cd vassi/examples
-   jupyter lab
+   uv add jupyterlab ipywidgets matplotlib scikit-learn xgboost
+   uv run jupyter lab vassi/examples
+
+Stay in the folder of your project for the last command. In the folder ``vassi``, ``uv run``
+compiles vassi from its source code. In another active environment, write ``pip install`` in
+place of ``uv add``, and ``jupyter lab vassi/examples`` for the last command.
 
 Open a notebook in JupyterLab and run its cells from top to bottom. The first run downloads
-the data into the folder ``examples/data``: 457 MB for the mice, 10 MB for the cichlids and
-127 MB for the flies. The conversion of the mouse data needs about 3 GB of memory.
+the data into the folder ``vassi/examples/data``: 457 MB for the mice, 10 MB for the
+cichlids and 127 MB for the flies. The conversion of the mouse data needs about 3 GB of
+memory.
 
 .. toctree::
    :hidden:

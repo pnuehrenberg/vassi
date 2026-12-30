@@ -4,8 +4,8 @@
 
 Open an [issue](https://github.com/pnuehrenberg/vassi/issues). For an error, include
 
-- the line for vassi in the output of `pip freeze`, or the output of `git rev-parse HEAD`
-  if you installed vassi from a clone,
+- the line for vassi in the output of `uv pip freeze` or `pip freeze`, or the output of
+  `git rev-parse HEAD` if you installed vassi from a clone,
 - the version of Python and your operating system,
 - a short script that shows the error,
 - the complete error message.
@@ -14,8 +14,7 @@ Issues are public. Do not attach unpublished data. A few made-up tracks often sh
 error.
 
 If the installation fails, read
-[Problems of the build](https://vassi.readthedocs.io/en/latest/installation.html#problems-of-the-build)
-first.
+[Problems](https://vassi.readthedocs.io/en/latest/problems_and_updates.html#problems) first.
 
 ## Changes
 

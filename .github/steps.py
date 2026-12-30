@@ -356,22 +356,11 @@ def check(*versions: str) -> None:
 
 
 def check_installed(python: Path | str = sys.executable) -> None:
-    """Run the check of the installation page and the example of the README."""
-    page = (REPO / "docs" / "installation.rst").read_text(encoding="utf-8")
-    code, expected = re.findall(
-        r"^\.\. code-block:: (?:python|text)\n\n((?:   .*\n|\n)+)",
-        page[page.index(".. _check:") :],
-        re.M,
-    )[:2]
+    """Run the example of the README, which also compiles features."""
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     (example,) = re.findall(r"^```python\n(.*?)^```$", readme, re.M | re.S)
     # Another folder than the repository, which contains the source of vassi
     with without_visual_cpp():
-        command = re.sub("^   ", "", code, flags=re.M)
-        printed = output(python, "-c", command, cwd=WORK)
-        print(printed)
-        if printed.strip() != expected.strip():
-            sys.exit("The check of the installation page printed another text.")
         run(python, "-X", "utf8", "-c", example, cwd=WORK)
     # skia-python, which vassi.review imports, needs the hidden library.
     run(python, "-c", "import vassi.review", cwd=WORK)

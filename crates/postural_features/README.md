@@ -7,7 +7,7 @@ description into a `Kernel`, a function that LLVM compiles while the script runs
 from a file.
 
 `containers` uses this crate. Its Python bindings use `py_backed_ndarray`. It needs LLVM
-22, see [Installation](../../docs/installation.rst). It is a part of vassi and does not
+22, see [Build from source](../../docs/build_from_source.rst). It is a part of vassi and does not
 have a stable interface of its own.
 
 Tests: `cargo test -p postural_features`

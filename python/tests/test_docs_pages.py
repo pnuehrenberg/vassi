@@ -135,12 +135,23 @@ def test_the_tracked_api_pages_are_current(site: Site) -> None:
     )
 
 
-def test_the_install_line_is_one_of_the_readme() -> None:
+def test_the_readme_has_the_install_line() -> None:
     template = (DOCS_SOURCE / "_templates" / "landing.html").read_text(encoding="utf-8")
     line = re.findall(r'set install = "(.*)"', template)
-    readme = (REPO / "README.md").read_text(encoding="utf-8").splitlines()
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
     assert len(line) == 1
-    assert line[0] in readme
+    assert line[0] in readme.splitlines()
+
+
+def test_the_installation_page_has_the_published_anchors(site: Site) -> None:
+    # The page of version 0.1.0 on PyPI and the installed package link to them.
+    published = {
+        "installation-with-conda",
+        "install-from-source-on-a-cluster",
+        "problems-of-the-build",
+        "build-of-the-review-interface",
+    }
+    assert published <= Page(site.root / "installation.html").anchors
 
 
 def test_the_readme_and_the_start_page_have_the_same_citation() -> None:

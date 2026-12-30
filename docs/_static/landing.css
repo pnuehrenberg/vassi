@@ -7,6 +7,8 @@
 /* A long name in the "Next" link, the index or the right column breaks anywhere. It does
    not widen the page on a phone and is not cut off. */
 .navigation .title, .genindextable, .sy-rside { overflow-wrap: anywhere; }
+/* A long command continues on the next line, where readers can see its end. */
+.yue .highlight-bash pre, .yue .highlight-powershell pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The cells of a notebook look like the code on the other pages. */
 .yue div.cell > div.cell_input { border: 0; background: none; }
 /* Wide tables and figures scroll inside of their cell. */

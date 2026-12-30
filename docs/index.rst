@@ -15,6 +15,8 @@ vassi
    examples
    api/index
    GLOSSARY
+   problems_and_updates
+   build_from_source
 
 Start here
 ----------
@@ -33,11 +35,13 @@ You can train a classifier with these annotations. It then labels the rest of th
 
 The documentation has these pages:
 
-- :doc:`Installation <installation>` lists the commands for a computer with Linux and for a
-  computing cluster. You install other software first, and then vassi.
+- :doc:`Installation <installation>` has the commands for uv, conda and plain Python, on
+  Windows, macOS and Linux.
+- :doc:`Problems and updates <problems_and_updates>` has solutions to common problems with the
+  installation, and the commands for updates and for the removal.
 - :doc:`Get started <getting_started>` explains a short script, from tracks and
   annotations to a score.
-- :doc:`Computing clusters <clusters>` describes the space in the home folder, and jobs
+- :doc:`Computing clusters <clusters>` describes the installation on a cluster, and jobs
   with SLURM and MPI.
 - :doc:`The guides <guides>` each cover one step of the work with your own data. They
   list the decisions that you have to make first, show a complete script, and describe
@@ -46,6 +50,8 @@ The documentation has these pages:
   the scores.
 - :doc:`The API reference <api/index>` describes every class and function.
 - :doc:`The glossary <GLOSSARY>` explains the terms.
+- :doc:`Build from source <build_from_source>` is for computers without a compiled package,
+  and for people who want to change vassi.
 
 Overview
 --------

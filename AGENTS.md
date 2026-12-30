@@ -45,7 +45,7 @@ The Python bindings of a crate are in its folder `src/python/` and use `py_backe
 
 ## Commands
 
-You need Rust and LLVM 22 ([docs/installation.rst](docs/installation.rst)), and also `uv`,
+You need Rust and LLVM 22 ([docs/build_from_source.rst](docs/build_from_source.rst)), and also `uv`,
 `just` and `ffmpeg`.
 
 ```bash

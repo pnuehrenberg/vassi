@@ -68,7 +68,7 @@ first frame of each video.
 
 The review interface needs more packages, which `pip install "vassi[review]"` installs. If
 you installed vassi from its repository on GitHub, build the interface instead. The
-[installation page](https://vassi.readthedocs.io/en/latest/installation.html#build-of-the-review-interface)
+[page on the build](https://vassi.readthedocs.io/en/latest/build_from_source.html#build-of-the-review-interface)
 has the commands, which also install the packages.
 
 In JupyterLab, the environment that starts JupyterLab also needs `jupyter-server-proxy`.
@@ -251,6 +251,13 @@ and the others are not drawn. Pass the file to see all of them.
   also remove the unused category from the list of the values in the interface.
 - **`TypeError: MultiTargetDataset given for tracks`.** Pass the file with the tracks, and
   one table for each behavior (see "Individuals and several targets").
+- **`ImportError: libEGL.so.1: cannot open shared object file`**, or the same with
+  `libGL.so.1`. A server without a screen often lacks these libraries. On Ubuntu, run
+  `sudo apt install libegl1 libgl1`. Without administrator rights, run
+  `conda install -c conda-forge libegl libgl` in a conda environment with vassi.
+- **`ImportError: DLL load failed while importing skia`.** Some computers with Windows lack
+  the C++ library of Microsoft. Download it from https://aka.ms/vc14/vc_redist.x64.exe and
+  run the file.
 - **`FileNotFoundError: the review interface is not built`.** vassi was installed from
   its repository without the interface. The message contains the commands that build it.
 - **`The review interface cannot be loaded` in place of the table.** The kernel has

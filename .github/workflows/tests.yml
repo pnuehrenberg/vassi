@@ -161,7 +161,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - *checkout
-      # The packages of the installation page, in their newest versions
+      # The packages of docs/build_from_source.rst, in their newest versions
       - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
         with:
           environment-name: vassi
@@ -233,7 +233,7 @@ jobs:
       matrix:
         include:
           # The oldest systems on GitHub that still get updates. The libraries are for
-          # vassi.review, as on the installation page.
+          # vassi.review, as in its guide.
           - os: ubuntu-latest
             container: rockylinux/rockylinux:8
             libraries: dnf install -y mesa-libEGL mesa-libGL

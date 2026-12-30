@@ -54,7 +54,7 @@ MISSING_PAGE = (
     "the review interface is not built. In a clone of vassi, run "
     "`pip install nodejs-wheel`, `npm --prefix frontend ci` and "
     "`npm --prefix frontend run build`. Then install vassi from the clone again. See "
-    "https://vassi.readthedocs.io/en/latest/installation.html#build-of-the-review-interface"
+    "https://vassi.readthedocs.io/en/latest/build_from_source.html#build-of-the-review-interface"
 )
 # Writes the edits of a row as in the answers, with `null` for a missing number.
 EDITS = TypeAdapter(list[Change])
