@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use ndarray::Ix1;
 use numpy::PyArrayDyn;
 use py_backed_ndarray::{describe_array_like, read_array};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use columnar_store::python::collection::PyCollectionView;
@@ -133,7 +134,14 @@ fn read_csv<S: IntervalBound>(
     let content = std::fs::read(path).map_err(|err| Error::Io(cannot_read(path, err)))?;
     let output = from_csv_impl::<S, _>(content.as_slice(), schema.inner_arc());
     emit_csv_warnings(py, &output, is_float_table)?;
-    Ok(output.result?)
+    output.result.map_err(|err| match err {
+        Error::CsvHeader { .. }
+        | Error::CsvMalformed(_)
+        | Error::CsvParseErrors(_)
+        | Error::InvalidDuration { .. }
+        | Error::NaNValue { .. } => PyValueError::new_err(cannot_read(path, err)),
+        other => other.into(),
+    })
 }
 
 // ---------------------------------------------------------------------------

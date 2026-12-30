@@ -1,3 +1,4 @@
+import re
 import sys
 import warnings
 from pathlib import Path
@@ -117,17 +118,31 @@ class TestCSV:
         np.testing.assert_array_equal(t2.column("label"), [0, 1])
 
     @pytest.mark.parametrize(
-        "content",
-        [b"start,stop\n0\n", b"start,stop\n\xff,1\n", b"start,stop,start\n0,1,2\n"],
-        ids=["missing-field", "not-utf8", "repeated-column"],
+        ("content", "cause"),
+        [
+            (b"start,stop\n0\n", "malformed CSV"),
+            (b"start,stop\n\xff,1\n", "malformed CSV"),
+            (b"start,stop,start\n0,1,2\n", "malformed CSV"),
+            (b"start,end\n0,1\n", "CSV header mismatch"),
+            (b"start,stop\n3,1\n", "the interval in row 0"),
+        ],
+        ids=[
+            "missing-field",
+            "not-utf8",
+            "repeated-column",
+            "other-column",
+            "stop-before-start",
+        ],
     )
     def test_from_csv_malformed_content_raises_value_error(
-        self, tmp_path: Path, content: bytes
+        self, tmp_path: Path, content: bytes, cause: str
     ):
         schema = Schema().column("start", int, None).column("stop", int, None)
         path = tmp_path / "test.csv"
         _ = path.write_bytes(content)
-        with pytest.raises(ValueError, match="CSV"):
+        with pytest.raises(
+            ValueError, match=re.escape(f"cannot read '{path}': {cause}")
+        ):
             _ = QuantizedIntervalTable.from_csv(path, schema)
 
     @pytest.mark.parametrize(

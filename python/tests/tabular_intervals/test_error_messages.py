@@ -277,7 +277,7 @@ class TestCsv:
         assert_raises(
             ValueError,
             (
-                "CSV parse errors (1 issue):\n"
+                f"cannot read '{path}': CSV parse errors (1 issue):\n"
                 "  column 'actor': unknown categories [\"ann\"]"
             ),
             lambda: QuantizedIntervalTable.from_csv(path, CSV_SCHEMA),
