@@ -438,6 +438,40 @@ def test_dialog_moves_through_the_rows_of_the_table(
     expect(dialog).to_have_count(0)
 
 
+def test_keys_belong_to_the_video_in_fullscreen_mode(
+    page: Page, server: Server, tracks_file: Path, observations_file: Path
+) -> None:
+    project = Project(
+        tracks=tracks_file,
+        observations={"labels": observations_file},
+        settings={"render": {"background": "color"}},
+    )
+    _ = open_widget(page, server, project)
+    page.get_by_label("Show the video").first.click()
+    expect(frame_label(page)).to_have_text("Frame 0")
+    page.get_by_role("dialog").get_by_label("Fullscreen").click()
+    leave = page.get_by_label("Leave fullscreen mode")
+    expect(leave).to_be_visible()
+    page.keyboard.press("ArrowRight")
+    expect(frame_label(page)).to_have_text("Frame 1")
+    # The same after a click on a button, and after the settings are closed.
+    page.get_by_label("Looped playback").click()
+    page.keyboard.press("Space")
+    expect(page.get_by_label("Pause", exact=True)).to_be_visible()
+    page.keyboard.press("Space")
+    expect(page.get_by_label("Play", exact=True)).to_be_visible()
+    page.get_by_label("Render settings").click()
+    page.get_by_label("Margin around the individuals (px)").press("Escape")
+    expect(page.get_by_label("Margin around the individuals (px)")).to_have_count(0)
+    page.keyboard.press("ArrowDown")
+    expect(page.locator("[data-slot=dialog-title]")).to_contain_text("background")
+    expect(frame_label(page)).to_have_text("Frame 10")
+    leave.click()
+    expect(leave).to_have_count(0)
+    page.keyboard.press("ArrowRight")
+    expect(frame_label(page)).to_have_text("Frame 11")
+
+
 def test_start_and_stop_are_set_from_the_shown_frame(
     page: Page,
     server: Server,

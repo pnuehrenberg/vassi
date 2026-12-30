@@ -22,7 +22,7 @@
   import StepForwardIcon from "@lucide/svelte/icons/step-forward";
   import XIcon from "@lucide/svelte/icons/x";
   import { BitsConfig } from "bits-ui";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import * as Dialog from "$lib/components/ui/dialog";
   import { Progress } from "$lib/components/ui/progress";
   import { Slider } from "$lib/components/ui/slider";
@@ -73,15 +73,27 @@
     viewer.problem = await app.edit(column, row, player.position);
   }
 
-  /** Close the settings, or the dialog without them. The next keys belong to the video. */
+  /** The next keys belong to the video. In fullscreen mode, `content` cannot have the focus. */
+  const focusVideo = () => (fullscreen ? screen : content)?.focus();
+
+  /** Close the settings, or the dialog without them. */
   function close() {
     if (!showSettings) return onclose();
     showSettings = false;
-    content?.focus();
+    focusVideo();
+  }
+
+  async function onfullscreenchange() {
+    fullscreen = screen?.matches(":fullscreen") ?? false;
+    await tick();
+    // Chrome takes the focus from `content` when the mode starts.
+    const focused = (content?.getRootNode() as ShadowRoot | undefined)?.activeElement;
+    if (!focused || focused === content || focused === screen) focusVideo();
   }
 
   /** Whether the keys belong to the video. Settings and lists use them differently. */
-  const isControl = (target: HTMLElement) => target === content || main?.contains(target);
+  const isControl = (target: HTMLElement) =>
+    target === content || target === screen || main?.contains(target);
 
   /** Runs before the handlers of the controls, because the slider also uses the arrow keys. */
   function onkeydowncapture(event: KeyboardEvent) {
@@ -106,9 +118,7 @@
   /** After a click on a button, the space bar plays the video instead of pressing it again. */
   function onclick(event: MouseEvent) {
     const button = (event.target as HTMLElement).closest("button");
-    if (event.detail > 0 && button && isControl(button) && !button.ariaHasPopup) {
-      content?.focus();
-    }
+    if (event.detail > 0 && button && isControl(button) && !button.ariaHasPopup) focusVideo();
   }
 
   /** Time of a frame as in the table, also if the table shows frames. */
@@ -147,9 +157,7 @@
   </div>
 {/snippet}
 
-<svelte:document
-  onfullscreenchange={() => (fullscreen = screen?.matches(":fullscreen") ?? false)}
-/>
+<svelte:document {onfullscreenchange} />
 
 <!-- The settings are beside the button that closes the dialog. They are closed first. -->
 <Dialog.Root bind:open={() => true, close}>
@@ -168,11 +176,13 @@
       content?.focus();
     }}
   >
-    <!-- In fullscreen mode, only the children of this element are visible. -->
+    <!-- In fullscreen mode, only this element is visible, and gets the keys. -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div
       bind:this={screen}
+      tabindex={fullscreen ? -1 : null}
       class={[
-        "bg-popover flex min-h-0 min-w-0 flex-1 flex-col gap-4 md:flex-row",
+        "bg-popover outline-none flex min-h-0 min-w-0 flex-1 flex-col gap-4 md:flex-row",
         { "p-4": fullscreen },
       ]}
     >
