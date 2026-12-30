@@ -49,12 +49,35 @@ pub fn replace_file(path: &Path, write: impl FnOnce(&File) -> Result<()>) -> Res
     }
     write(new.as_file())?;
     // A full disk or quota can show up only here, while the old file still exists.
-    new.as_file().sync_all()?;
+    sync(new.as_file())?;
     // On Windows, `NamedTempFile::persist` refuses a long path and an open file.
     let mut unfinished = new.into_temp_path();
     fs::rename(&unfinished, &target)?;
     unfinished.disable_cleanup(true);
     Ok(())
+}
+
+/// Write the content of `file` to the disk.
+fn sync(file: &File) -> io::Result<()> {
+    let synced = file.sync_all();
+    #[cfg(target_vendor = "apple")]
+    let synced = or_plain_sync(synced, file);
+    synced
+}
+
+/// Call `fsync` if `synced` says that the drive refuses the sync of `File::sync_all`.
+///
+/// This is `fcntl(F_FULLFSYNC)` on Apple systems, which many network drives do not have.
+#[cfg(any(target_vendor = "apple", all(target_os = "linux", test)))]
+fn or_plain_sync(synced: io::Result<()>, file: &File) -> io::Result<()> {
+    use rustix::io::Errno;
+
+    match synced.as_ref().map_err(Errno::from_io_error) {
+        Err(Some(Errno::NOTSUP | Errno::NOTTY | Errno::INVAL)) => {
+            Ok(rustix::io::retry_on_intr(|| rustix::fs::fsync(file))?)
+        }
+        _ => synced,
+    }
 }
 
 /// The start of the name of the unfinished file, which tells whose it is.
@@ -232,6 +255,21 @@ mod tests {
 
         fn mode(path: &Path) -> u32 {
             fs::metadata(path).unwrap().permissions().mode() & 0o777
+        }
+
+        #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+        #[test]
+        fn only_a_refused_sync_is_repeated() {
+            use rustix::io::Errno;
+
+            let file = tempfile::tempfile().unwrap();
+            for refused in [Errno::NOTSUP, Errno::NOTTY, Errno::INVAL] {
+                or_plain_sync(Err(refused.into()), &file).unwrap();
+            }
+            for failed in [Errno::NOSPC, Errno::DQUOT, Errno::IO] {
+                let error = or_plain_sync(Err(failed.into()), &file).unwrap_err();
+                assert_eq!(Errno::from_io_error(&error), Some(failed));
+            }
         }
 
         #[test]
