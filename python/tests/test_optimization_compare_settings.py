@@ -325,8 +325,8 @@ def test_a_call_that_is_stopped_while_it_writes_can_be_repeated(
 ) -> None:
     write_text = Path.write_text
 
-    def write_half(path: Path, text: str) -> int:
-        _ = write_text(path, text[: len(text) // 2])
+    def write_half(path: Path, text: str, encoding: str) -> int:
+        _ = write_text(path, text[: len(text) // 2], encoding)
         raise KeyboardInterrupt
 
     compare = partial(compare_weights, storage_path=tmp_path)

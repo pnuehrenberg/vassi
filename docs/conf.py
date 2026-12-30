@@ -256,8 +256,8 @@ def _generate_api_rst() -> list[str]:
 
     def write(path: Path, content: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        if not (path.exists() and path.read_text() == content):
-            _ = path.write_text(content)
+        if not (path.exists() and path.read_text(encoding="utf-8") == content):
+            _ = path.write_text(content, encoding="utf-8")
         generated.add(path)
 
     def automodule(path: Path) -> str:
@@ -301,7 +301,7 @@ def _generate_api_rst() -> list[str]:
 
         for source in sources(path):
             try:
-                doc = ast.get_docstring(ast.parse(source.read_text()))
+                doc = ast.get_docstring(ast.parse(source.read_text(encoding="utf-8")))
             except (OSError, SyntaxError):
                 continue
             if not doc:
@@ -596,7 +596,7 @@ def _render_snippets(
         # `01_tracks.py` -> key `tracks`
         key = f.stem.split("_", 1)[1]
         try:
-            raw = f.read_text()
+            raw = f.read_text(encoding="utf-8")
         except OSError as err:
             raise RuntimeError(f"failed to read landing snippet {f}: {err}") from err
         snippets[key] = highlight(raw, lexer, fmt)

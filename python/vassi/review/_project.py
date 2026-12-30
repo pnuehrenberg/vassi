@@ -41,7 +41,7 @@ class Project(BaseModel):
     @staticmethod
     def from_file(path: Path) -> Project:
         """Read a project file. Relative paths start at the folder of this file."""
-        project = Project.model_validate_json(path.read_text())
+        project = Project.model_validate_json(path.read_text(encoding="utf-8"))
         folder = path.resolve().parent
         return Project(
             tracks=project.tracks and folder / project.tracks,

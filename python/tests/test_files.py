@@ -17,14 +17,20 @@ def test_a_replaced_file_keeps_its_permissions(tmp_path: Path) -> None:
     assert (path.read_text(), path.stat().st_mode & 0o777) == ("new", 0o600)
 
 
+def test_a_text_is_stored_as_utf_8(tmp_path: Path) -> None:
+    path = tmp_path / "project.json"
+    write_file(path, "Käfig 雄")
+    assert path.read_bytes() == b"K\xc3\xa4fig \xe9\x9b\x84"
+
+
 def test_an_error_leaves_the_old_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "project.json"
     _ = path.write_text("old")
 
-    def write_half(file: Path, text: str) -> None:
-        _ = file.write_bytes(text[:2].encode())
+    def write_half(file: Path, text: str, encoding: str) -> None:
+        _ = file.write_bytes(text[:2].encode(encoding))
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(Path, "write_text", write_half)

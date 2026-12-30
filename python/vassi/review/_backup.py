@@ -102,7 +102,9 @@ class Backup:
                     times[file] = file.stat().st_mtime
         for file in sorted(times, key=lambda file: times[file], reverse=True):
             try:
-                snapshot = Snapshot.model_validate_json(file.read_text())
+                snapshot = Snapshot.model_validate_json(
+                    file.read_text(encoding="utf-8")
+                )
             except (OSError, ValueError) as error:
                 logger.warning("the backup %s cannot be read: %s", file, error)
             else:

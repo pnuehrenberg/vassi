@@ -462,6 +462,12 @@ def test_project_file_with_relative_paths_and_single_videos(tmp_path: Path) -> N
         project.to_file(tmp_path / "labels.csv")
 
 
+def test_project_file_with_names_in_any_language(tmp_path: Path) -> None:
+    videos = {"Käfig 雄": [tmp_path / "été.mp4"]}
+    Project(videos=videos).to_file(tmp_path / "project.json")
+    assert Project.from_file(tmp_path / "project.json").videos == videos
+
+
 def test_reopened_project_keeps_edits_of_unchanged_tables(
     tracks_file: Path, observations_file: Path, tmp_path: Path
 ) -> None:

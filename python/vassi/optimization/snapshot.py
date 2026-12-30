@@ -157,5 +157,5 @@ def snapshot_search_space(
         "captured_at": datetime.now(UTC).isoformat(),
     }
     text = json.dumps(metadata, indent=2, sort_keys=True)
-    _ = (directory / METADATA_NAME).write_text(text)
+    _ = (directory / METADATA_NAME).write_text(text, encoding="utf-8")
     return metadata

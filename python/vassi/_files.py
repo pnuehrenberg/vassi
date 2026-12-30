@@ -24,7 +24,7 @@ def write_file(path: Path, text: str) -> None:
         if target.exists():
             # Other users cannot read the new content before the permissions are set.
             unfinished.touch(0o600)
-        _ = unfinished.write_text(text)
+        _ = unfinished.write_text(text, encoding="utf-8")
         if target.exists():
             # Some drives, for example with exFAT, do not have permissions.
             with suppress(PermissionError):

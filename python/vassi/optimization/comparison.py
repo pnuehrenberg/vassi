@@ -905,7 +905,7 @@ def compare_settings(
     # All ranks have to agree on the missing runs.
     stored = env.bcast(
         {
-            task: _RunScores(**json.loads(file.read_text()))
+            task: _RunScores(**json.loads(file.read_text(encoding="utf-8")))
             for task, file in files.items()
             if file.exists()
         }
