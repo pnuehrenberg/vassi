@@ -45,12 +45,15 @@ pub fn replace_file(path: &Path, write: impl FnOnce(&File) -> Result<()>) -> Res
         .make_in(directory_of(&target), |path| options.open(path))?;
     if let Some(old) = old {
         copy_access(&old, new.as_file())?;
-        // `old` is closed here, because Windows does not replace an open file.
+        // `old` is closed here, because Windows does not replace an open file on every drive.
     }
     write(new.as_file())?;
     // A full disk or quota can show up only here, while the old file still exists.
     new.as_file().sync_all()?;
-    new.persist(&target).map_err(|err| err.error)?;
+    // On Windows, `NamedTempFile::persist` refuses a long path and an open file.
+    let mut unfinished = new.into_temp_path();
+    fs::rename(&unfinished, &target)?;
+    unfinished.disable_cleanup(true);
     Ok(())
 }
 
@@ -163,6 +166,18 @@ mod tests {
         write_text(&path, "longer text").unwrap();
         write_text(&path, "short").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "short");
+        assert_eq!(file_names(dir.path()), ["a"]);
+    }
+
+    #[test]
+    fn an_open_file_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a");
+        write_text(&path, "old").unwrap();
+        let reader = File::open(&path).unwrap();
+        write_text(&path, "new").unwrap();
+        assert_eq!(io::read_to_string(reader).unwrap(), "old");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
         assert_eq!(file_names(dir.path()), ["a"]);
     }
 
