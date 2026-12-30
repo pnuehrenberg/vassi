@@ -1000,7 +1000,7 @@ def run_optuna_hyperparameter_search(
 
     Raises:
         ValueError: If ``random_state`` is an int outside ``[0, 2**32)``.
-        ValueError: If ``n_jobs`` is 0 or below ``-1``.
+        ValueError: If ``n_jobs`` is 0 or below ``-1``, or more than 61 on Windows.
         ValueError: If ``threads_per_worker`` is below 1 and worker processes
             are started.
         ValueError: If ``scoring_function`` does not have a usable

@@ -223,6 +223,38 @@ def test_resolve_n_jobs_minus_one() -> None:
     assert n >= 1
 
 
+@pytest.mark.parametrize(("system", "workers"), [("win32", 61), ("linux", 128)])
+def test_minus_one_does_not_exceed_the_limit_of_windows(
+    system: str, workers: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "platform", system)
+    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 128)
+    assert resolve_n_jobs(-1) == workers
+    # The workers share all CPUs, also those above the limit.
+    assert resolve_threads_per_worker(workers, None) == 128 // workers
+
+
+def test_the_pool_has_the_limit_of_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    # The pool starts its workers with the first task.
+    with limited_process_pool(61):
+        pass
+    with pytest.raises(ValueError, match="61"), limited_process_pool(62):
+        pass
+
+
+def test_more_workers_than_windows_allows_are_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert resolve_n_jobs(62) == 62
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert resolve_n_jobs(61) == 61
+    with pytest.raises(ValueError, match="at most 61 on Windows, got 62"):
+        _ = resolve_n_jobs(62)
+
+
 def test_resolve_n_jobs_invalid() -> None:
     with pytest.raises(ValueError):
         _ = resolve_n_jobs(0)

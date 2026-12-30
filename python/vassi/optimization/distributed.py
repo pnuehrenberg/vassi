@@ -230,6 +230,16 @@ def per_worker_sampler_seed(
 
 # == Number of workers ==
 
+_MAX_WINDOWS_WORKERS: Final[int] = 61
+"""Limit of :class:`~concurrent.futures.ProcessPoolExecutor` on Windows."""
+
+
+def _cpu_count() -> int:
+    """Count the CPUs that this process may use."""
+    if hasattr(os, "sched_getaffinity"):
+        return max(1, len(os.sched_getaffinity(0)))
+    return os.cpu_count() or 1
+
 
 def resolve_n_jobs(n_jobs: int | None) -> int:
     """Convert ``n_jobs`` to a number of worker processes.
@@ -245,10 +255,12 @@ def resolve_n_jobs(n_jobs: int | None) -> int:
         number. On a platform that does not provide it, the result is the number
         of CPUs of the machine. A limit on the CPU time, such as the ``cpus``
         option of Docker, is not included. In that case, pass the number of CPUs
-        yourself.
+        yourself. On Windows, the result for ``-1`` is at most 61, because Python
+        does not start more workers there.
 
     Raises:
-        ValueError: If ``n_jobs`` is ``0``, or negative and not ``-1``.
+        ValueError: If ``n_jobs`` is ``0``, or negative and not ``-1``, or more than
+            61 on Windows.
 
     Example:
         >>> from vassi.optimization.distributed import resolve_n_jobs
@@ -258,11 +270,14 @@ def resolve_n_jobs(n_jobs: int | None) -> int:
     if n_jobs is None:
         return 1
     if n_jobs == -1:
-        if hasattr(os, "sched_getaffinity"):
-            return max(1, len(os.sched_getaffinity(0)))
-        return os.cpu_count() or 1
+        count = _cpu_count()
+        return min(count, _MAX_WINDOWS_WORKERS) if sys.platform == "win32" else count
     if n_jobs < 1:
         raise ValueError(f"n_jobs must be >= 1 or -1, got {n_jobs}")
+    if sys.platform == "win32" and n_jobs > _MAX_WINDOWS_WORKERS:
+        raise ValueError(
+            f"n_jobs must be at most {_MAX_WINDOWS_WORKERS} on Windows, got {n_jobs}"
+        )
     return n_jobs
 
 
@@ -654,9 +669,9 @@ def resolve_threads_per_worker(n_jobs: int, threads_per_worker: int | None) -> i
         threads_per_worker: The number of threads, which is returned as given.
             Pass ``None`` to divide the CPUs of this process by ``n_jobs``,
             rounded down. The workers together then have at most one thread per
-            CPU. The number of CPUs is the one that
-            :func:`~vassi.optimization.distributed.resolve_n_jobs` returns for
-            ``-1``.
+            CPU. The CPUs are counted as in
+            :func:`~vassi.optimization.distributed.resolve_n_jobs`, but without
+            the limit on Windows.
 
     Returns:
         The number of threads per worker, at least ``1``. With more workers
@@ -682,7 +697,7 @@ def resolve_threads_per_worker(n_jobs: int, threads_per_worker: int | None) -> i
                 f"threads_per_worker must be >= 1, got {threads_per_worker}"
             )
         return threads_per_worker
-    return max(1, resolve_n_jobs(-1) // n_jobs)
+    return max(1, _cpu_count() // n_jobs)
 
 
 # == Worker processes ==
@@ -738,7 +753,7 @@ def limited_process_pool(
         A :class:`~concurrent.futures.ProcessPoolExecutor` with these workers.
 
     Raises:
-        ValueError: If ``n_jobs`` is less than ``1``.
+        ValueError: If ``n_jobs`` is less than ``1``, or more than 61 on Windows.
         ValueError: If ``threads_per_worker`` is given and is less
             than ``1``.
 

@@ -10,6 +10,7 @@ means and the search only needs to complete.
 from __future__ import annotations
 
 import socket
+import sys
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -235,6 +236,7 @@ def _search_with(
     dataset: AnnotatedDataset | Callable[[], AnnotatedDataset] = tiny_dataset_factory,
     params_cls: type[ParamsPipeline] = IntParams,
     scoring_function: ScoringFn = macro_f1_foreground_all_levels,
+    n_jobs: int = 2,
     threads_per_worker: int | None = None,
     storage_path: Path | None = None,
     resume: bool = True,
@@ -249,7 +251,7 @@ def _search_with(
         sampling_function_factory=as_factory(tiny_sampling_fn),
         scoring_function=scoring_function,
         random_state=0,
-        n_jobs=2,
+        n_jobs=n_jobs,
         threads_per_worker=threads_per_worker,
         storage_path=storage_path,
         resume=resume,
@@ -326,6 +328,17 @@ def test_a_wrong_argument_does_not_cost_the_old_journal(
     finished = path.read_bytes()
     with pytest.raises(error):
         restart(storage_path=path, resume=False)
+    assert path.read_bytes() == finished
+
+
+def test_more_workers_than_windows_allows_do_not_cost_the_old_journal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _finished_journal(tmp_path)
+    finished = path.read_bytes()
+    monkeypatch.setattr(sys, "platform", "win32")
+    with pytest.raises(ValueError, match="61"):
+        _search_with(n_jobs=62, storage_path=path, resume=False)
     assert path.read_bytes() == finished
 
 

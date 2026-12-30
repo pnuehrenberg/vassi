@@ -812,8 +812,8 @@ def compare_settings(
         ValueError: If ``k`` is below 2, or if the actors cannot be divided into
             ``k`` folds, as in
             :meth:`~vassi.containers.dataset.AnnotatedDataset.k_fold_predict`.
-        ValueError: If ``n_jobs`` is 0 or below ``-1``, or ``threads_per_worker`` is
-            below 1 and worker processes are started.
+        ValueError: If ``n_jobs`` is 0 or below ``-1``, or more than 61 on Windows, or
+            if ``threads_per_worker`` is below 1 and worker processes are started.
         TypeError: If a name in ``settings`` is not a string.
         TypeError: If ``n_jobs`` is above 1 and ``dataset`` is not a function.
         TypeError: If worker processes are started and an argument cannot be sent
