@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import re
+import subprocess
+import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -34,6 +36,16 @@ def _bundle(*argv: str) -> str:
 
 def test_cli_prints_to_stdout_by_default() -> None:
     assert "config" in _bundle("feature_config").lower()
+
+
+def test_cli_prints_the_lines_of_a_table_into_a_pipe() -> None:
+    code = "import sys; from vassi._cli import main; sys.exit(main())"
+    target = "vassi.tabular_intervals.IntervalTable.clip"
+    process = subprocess.run(
+        [sys.executable, "-c", code, "document", target], capture_output=True
+    )
+    assert process.returncode == 0, process.stderr.decode()
+    assert "═" in process.stdout.decode("utf-8")
 
 
 def test_cli_output_redirects_to_file(tmp_path: Path) -> None:

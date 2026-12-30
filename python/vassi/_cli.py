@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from io import TextIOWrapper
 from pathlib import Path
 
 from ._document import cli as document
@@ -118,5 +119,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    if sys.platform == "win32" and isinstance(sys.stdout, TextIOWrapper):
+        # The default encoding of a pipe or a file lacks the lines of the tables.
+        sys.stdout.reconfigure(encoding="utf-8")
     args = build_parser().parse_args(argv)
     return int(args.func(args))
