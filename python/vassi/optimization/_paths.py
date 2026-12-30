@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -34,11 +35,17 @@ def temporary_journal() -> Generator[Path]:
     After an error in one worker, another one can still run. It could create files in
     the folder during the deletion, and the deletion would fail. The folder therefore
     gets another name first, and the worker fails at its next access to the journal.
+
+    Windows refuses both while a worker has the journal open. The folder then stays, and
+    the caller sees the error of the worker.
     """
-    with TemporaryDirectory(prefix="optuna_study_") as root:
+    with TemporaryDirectory(
+        prefix="optuna_study_", ignore_cleanup_errors=sys.platform == "win32"
+    ) as root:
         folder = Path(root, "journal")
         folder.mkdir()
         try:
             yield folder / "study.log"
         finally:
-            _ = folder.rename(folder.with_name("deleted"))
+            with suppress(PermissionError):
+                _ = folder.rename(folder.with_name("deleted"))

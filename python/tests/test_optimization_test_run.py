@@ -7,6 +7,7 @@ import shutil
 import tempfile
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from io import TextIOWrapper
 from pathlib import Path
 from typing import ClassVar, Self, cast, final, override
 
@@ -492,6 +493,14 @@ def test_a_worker_cannot_write_to_a_temporary_journal_that_is_deleted(
     with temporary_journal() as journal:
         journal.touch()
     assert not list(tmp_path.iterdir())
+
+
+def test_an_open_journal_does_not_hide_the_error_of_a_worker() -> None:
+    opened: list[TextIOWrapper] = []
+    with pytest.raises(KeyError, match="contcat"), temporary_journal() as journal:
+        opened.append(journal.open("a"))
+        raise KeyError("contcat")
+    opened[0].close()
 
 
 def test_an_error_after_the_folds_does_not_name_a_test_run(
