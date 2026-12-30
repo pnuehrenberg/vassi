@@ -1,0 +1,23 @@
+#!/bin/sh
+# Stops a push if the code has a wrong format, or errors of the linters or type checkers.
+# `just hooks` switches this file on in a clone.
+
+# Git sends a line for each branch or tag, which starts with `(delete)` for a deleted one.
+grep -qv '^(delete) ' || exit 0
+
+# Git sets variables for the hook, and uv also calls git, for other repositories.
+unset $(git rev-parse --local-env-vars)
+cd "$(dirname "$0")/.." || exit 1
+
+stop() {
+    echo >&2
+    echo "The push was stopped, because $1" >&2
+    echo "\`git push --no-verify\` pushes without this check." >&2
+    exit 1
+}
+
+for name in cargo just uv; do
+    command -v $name > /dev/null ||
+        stop "the command \`$name\` was not found. Push from a terminal in which \`just lint\` works."
+done
+just lint || stop "\`just lint\` failed. \`just fmt\` corrects the format."

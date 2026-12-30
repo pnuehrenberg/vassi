@@ -50,6 +50,7 @@ You need Rust and LLVM 22 ([docs/installation.rst](docs/installation.rst)), and 
 
 ```bash
 uv sync                                               # environment in .venv, with vassi
+just hooks                                            # checks before each push
 just ci                                               # everything that has to pass
 just test-rust -p containers --test test_sampling     # one file of Rust tests
 just test-python python/tests/containers/test_split.py
@@ -72,6 +73,9 @@ files. Commit these changes too.
 4. Run `just ci`.
 5. Commit one change at a time. The message is a plain English sentence in the present
    tense, without a prefix such as `fix:`. Example: "Declare scipy as a dependency".
+
+Run `just hooks` once in each clone. Git then runs `just lint` before each push, and stops the
+push if it fails (`.githooks/pre-push`).
 
 GitHub runs the tests of `just test` on Linux, macOS and Windows for each pull request and for
 `main` (`.github/workflows/tests.yml`). On Linux, it also runs `just lint`, `just review` and

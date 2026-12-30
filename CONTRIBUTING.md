@@ -25,7 +25,9 @@ new feature, open an issue before you start.
 1. Fork the repository and create a branch.
 2. Set up the environment and make the change. [AGENTS.md](AGENTS.md) contains the commands,
    the layout of the code and links to the rules. If you work with an AI agent, tell it to
-   read AGENTS.md first.
+   read AGENTS.md first. Run `just hooks` once in your clone. Git then checks the format,
+   the code and the types before each push, and stops the push if it finds an error.
 3. If the behavior changes, add a test.
 4. Run `just ci` until it passes, and commit the files that it changes too.
-5. Open the pull request, and describe the change and the reason for it.
+5. Open the pull request, and describe the change and the reason for it. After each push,
+   GitHub runs all tests, most of them on Linux, macOS and Windows.

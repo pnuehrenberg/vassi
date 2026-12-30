@@ -20,6 +20,10 @@ fmt:
     uv run ruff format --line-length {{notebook_width}} examples/*.ipynb
     uv run ruff check --fix
 
+# Run `just lint` before each push. This recipe is needed once in each clone.
+hooks:
+    git config core.hooksPath .githooks
+
 # Check the format, the code and the types. The crates also have to compile without
 # their Python bindings.
 lint:
