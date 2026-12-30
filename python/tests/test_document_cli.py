@@ -100,6 +100,8 @@ def test_cli_unresolvable_target_errors(
 def test_cli_clipboard_suppresses_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
     import vassi.core as core
 
+    # Other systems keep the copy without a helper.
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(core, "clipboard_available", lambda: True, raising=False)
     monkeypatch.setattr(cli, "_serve_clipboard_in_background", lambda _t: None)
     # the clipboard takes over; nothing on stdout
