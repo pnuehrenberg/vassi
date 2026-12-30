@@ -16,7 +16,15 @@ import av
 import numpy as np
 import pytest
 from numpy.typing import NDArray
-from playwright.sync_api import Browser, Locator, Page, Route, expect, sync_playwright
+from playwright.sync_api import (
+    Browser,
+    FloatRect,
+    Locator,
+    Page,
+    Route,
+    expect,
+    sync_playwright,
+)
 from pydantic import JsonValue
 
 from tests._paths import REPO
@@ -143,10 +151,21 @@ def last_frame(page: Page) -> int:
     return int(slider(page).get_by_role("slider").get_attribute("aria-valuemax") or 0)
 
 
-def go_to(page: Page, frame: int) -> None:
-    """Click on the slider at a frame, for ranges that start at frame 0."""
+def slider_box(page: Page) -> FloatRect:
+    """The place of the slider. The dialog is smaller until it is open completely."""
+    page.get_by_role("dialog").evaluate(
+        """async (dialog) => {
+          for (const { finished } of dialog.getAnimations()) await finished;
+        }"""
+    )
     box = slider(page).bounding_box()
     assert box is not None
+    return box
+
+
+def go_to(page: Page, frame: int) -> None:
+    """Click on the slider at a frame, for ranges that start at frame 0."""
+    box = slider_box(page)
     x = box["width"] * frame / last_frame(page)
     slider(page).click(position={"x": min(x, box["width"] - 1), "y": box["height"] / 2})
     expect(frame_label(page)).to_have_text(f"Frame {frame}")
@@ -521,8 +540,7 @@ def test_dragged_slider_follows_the_pointer(
     project = video_project(tracks_file, observations_file, videos["reordered"])
     _ = open_widget(page, server, project)
     open_first_video(page)
-    box = slider(page).bounding_box()
-    assert box is not None
+    box = slider_box(page)
     y = box["y"] + box["height"] / 2
     if playing:
         page.get_by_label("Play", exact=True).click()
@@ -578,25 +596,27 @@ def test_unreachable_frames_are_converted(
     for frame in (59, 60, 58, 1, 57):
         go_to(page, frame)
         assert page.evaluate(READ_CANVASES, LAYOUT) == [frame, frame]
-    # A drag that ends during the conversion does not go on after it.
+    # A drag that ends during the conversion does not go on after it. With another stop,
+    # the server has to convert the video again.
     page.get_by_role("button", name="Close").click()
     session.change("labels", lambda table: table.set_value(0, "stop", 45))
     _ = page.reload()
     open_first_video(page)
-    expect(frame_label(page)).to_have_text("Frame 0")
-    box = slider(page).bounding_box()
-    assert box is not None
+    box = slider_box(page)
     y = box["y"] + box["height"] / 2
+
+    def release_first(route: Route) -> None:
+        page.mouse.up()
+        route.continue_()
+
+    _ = page.route("**/api/clips", release_first)
     page.mouse.move(box["x"] + 0.2 * box["width"], y)
     page.mouse.down()
+    page.mouse.move(box["x"] + 59 / last_frame(page) * box["width"], y)
+    expect(frame_label(page)).to_have_text("Frame 59")
     page.mouse.move(box["x"] + 0.4 * box["width"], y)
-    expect(page.get_by_role("status")).to_be_visible()
-    page.mouse.up()
-    expect(page.get_by_role("status")).to_have_count(0)
-    before = frame_label(page).inner_text()
-    page.mouse.move(box["x"] + 0.8 * box["width"], y)
     page.wait_for_timeout(200)
-    expect(frame_label(page)).to_have_text(before)
+    expect(frame_label(page)).to_have_text("Frame 59")
 
 
 LIVE_PICTURE = """
@@ -1156,6 +1176,11 @@ def test_menus_keep_input_and_explain_errors(
     expect(lower).to_have_value(entered)
 
 
+IS_COVERED = """
+([element, x, y]) => !element.contains(element.getRootNode().elementFromPoint(x, y))
+"""
+
+
 def test_click_beside_a_menu_only_closes_it(
     page: Page,
     server: Server,
@@ -1182,11 +1207,11 @@ def test_click_beside_a_menu_only_closes_it(
         """Click on the place of an element, which another one can cover."""
         box = target.bounding_box()
         assert box is not None
-        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-        # The page blocks the pointer shortly after a menu opens.
-        _ = page.wait_for_function(
-            "(element) => !element.matches(':hover')", arg=target.element_handle()
-        )
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        # The menu and the area around it come to the front shortly after it opens.
+        _ = page.wait_for_function(IS_COVERED, arg=[target.element_handle(), x, y])
+        page.mouse.move(x, y)
+        assert not target.evaluate(is_hovered)
         page.mouse.down()
         page.mouse.up()
         expect(menus).to_have_count(remaining)
@@ -1240,6 +1265,7 @@ def test_times_are_formatted_and_edited(
     expect(field).to_have_value("09.000")
     close_menu(page)
     page.get_by_label("Edit Stop").first.click()
+    expect(field).to_be_focused()
     field.press("ArrowUp")
     expect(field).to_have_value("01.333")
     field.press("ControlOrMeta+a")
