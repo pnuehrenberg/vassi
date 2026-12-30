@@ -255,7 +255,7 @@ impl PyIntervalTableBase {
         // A table that CSV cannot represent leaves an existing file untouched.
         let mut content = Vec::new();
         self.inner.to_csv(&mut content)?;
-        replace_file(&path, |mut file| Ok(file.write_all(&content)?))
+        replace_file(&path, None, |mut file| Ok(file.write_all(&content)?))
             .map_err(|err| Error::Io(cannot_write(&path, err)))?;
         Ok(())
     }

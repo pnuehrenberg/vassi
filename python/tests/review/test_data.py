@@ -592,18 +592,26 @@ def test_failed_save_keeps_the_file(observations_file: Path) -> None:
 @pytest.mark.skipif(
     sys.platform != "win32", reason="other systems replace an open file"
 )
-def test_a_file_that_python_has_open_is_not_replaced(observations_file: Path) -> None:
-    session = Session(Project(observations={"labels": observations_file}), None, {})
+@pytest.mark.parametrize("suffix", [".csv", ".arrow"])
+def test_a_file_that_python_has_open_is_not_replaced(
+    observations_file: Path, tmp_path: Path, suffix: str
+) -> None:
+    path = tmp_path / f"open{suffix}"
+    write_table(load_table(observations_file, None).observations.table, path)
+    session = Session(Project(observations={"labels": path}), None, {})
     edit(session)
-    with observations_file.open() as reader:
-        with pytest.raises(OSError, match=r"cannot write .*labels\.csv"):
-            session.save_table("labels", observations_file)
-        assert reader.read() == OBSERVATIONS
-    folder = observations_file.parent
-    assert [file.name for file in folder.glob("*labels.csv*")] == ["labels.csv"]
+    before = path.read_bytes()
+    with path.open("rb") as reader:
+        with pytest.raises(OSError, match=rf"cannot write .*open\{suffix}") as raised:
+            session.save_table("labels", path)
+        assert reader.read() == before
+    message = str(raised.value)
+    assert "Close the software that uses it, or save under another name" in message
+    assert ("mmap_threshold=None" in message) == (suffix == ".arrow")
+    assert [file.name for file in tmp_path.glob("*open*")] == [path.name]
     assert session.tables["labels"].edited
     # The next attempt succeeds.
-    session.save_table("labels", observations_file)
+    session.save_table("labels", path)
     assert not session.tables["labels"].edited
 
 

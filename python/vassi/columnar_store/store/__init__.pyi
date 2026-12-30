@@ -675,11 +675,11 @@ class DataStore:
         (rights of additional users and groups) of the replaced one. If you are
         not allowed to set the group, the group and all others keep only the
         rights that both had. If such a file also has an access control list,
-        or if a list cannot be copied, only the owner keeps rights. Lists of an
-        NFSv4 file system are not copied, and the group can gain rights there.
-        The owner of the new file is the user who saves it. Hard links to the
-        replaced file keep the old content, and its other extended attributes
-        are lost.
+        or if a list cannot be copied, only the owner keeps rights. Lists on
+        macOS and of an NFSv4 file system are not copied, and other users can
+        gain rights there. The owner of the new file is the user who saves it.
+        Hard links to the replaced file keep the old content, and its other
+        extended attributes are lost.
 
         A process that is killed while it writes leaves the unfinished file
         ``.<name>.<random characters>.tmp`` in the same directory. Delete it by
@@ -708,6 +708,13 @@ class DataStore:
             ...     loaded = DataStore.from_file(path)
             >>> loaded.keys() == store.keys()
             True
+
+        Note:
+            On Windows, a file that is in use cannot be replaced on an exFAT drive
+            or in a network folder. A store that was read from the file uses it
+            too. Save under another name, or read the file with
+            ``mmap_threshold=None``, which loads it completely into memory. The new
+            file has the rights of its folder in place of those of the replaced file.
         """
         ...
     @staticmethod

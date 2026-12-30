@@ -4,7 +4,12 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
+
+/// Error of Windows for a file that is open or mapped, and also for missing rights.
+const ACCESS_DENIED: i32 = 5;
+/// Error of Windows for a file that is open without sharing the requested access.
+const SHARING_VIOLATION: i32 = 32;
 
 /// Create or replace the file at `path` with what `write` produces.
 ///
@@ -13,13 +18,21 @@ use crate::error::Result;
 /// leaves the old file as it was. A symbolic link stays, and the file it points
 /// to is replaced. The new file has the group, the permissions and the access
 /// control list of the old one, but not its owner, hard links and other
-/// extended attributes.
-pub fn replace_file(path: &Path, write: impl FnOnce(&File) -> Result<()>) -> Result<()> {
+/// extended attributes. The list is copied only on Linux. On Windows, the new
+/// file has the rights that its directory gives to new files.
+///
+/// `hint` is a sentence for the error if Windows does not replace a file that is in use.
+/// It names a solution that applies only to this type of file.
+pub fn replace_file(
+    path: &Path,
+    hint: Option<&str>,
+    write: impl FnOnce(&File) -> Result<()>,
+) -> Result<()> {
     // Opening the old file refuses a write-protected one, which a rename would replace.
     let old = match OpenOptions::new().write(true).open(path) {
         Ok(file) => Some(file),
         Err(err) if err.kind() == ErrorKind::NotFound => None,
-        Err(err) => return Err(err.into()),
+        Err(err) => return Err(not_replaced(err, path, &[SHARING_VIOLATION], hint)),
     };
     if let Some(device) = &old
         && !device.metadata()?.is_file()
@@ -52,9 +65,36 @@ pub fn replace_file(path: &Path, write: impl FnOnce(&File) -> Result<()>) -> Res
     sync(new.as_file())?;
     // On Windows, `NamedTempFile::persist` refuses a long path and an open file.
     let mut unfinished = new.into_temp_path();
-    fs::rename(&unfinished, &target)?;
+    fs::rename(&unfinished, &target)
+        .map_err(|err| not_replaced(err, &target, &[SHARING_VIOLATION, ACCESS_DENIED], hint))?;
     unfinished.disable_cleanup(true);
     Ok(())
+}
+
+/// The error for a `target` that stays as it is.
+///
+/// `codes` are the errors that a file in use causes at this point.
+fn not_replaced(error: io::Error, target: &Path, codes: &[i32], hint: Option<&str>) -> Error {
+    let refused = error
+        .raw_os_error()
+        .is_some_and(|code| codes.contains(&code));
+    if !(cfg!(windows) && refused && target.exists()) {
+        return error.into();
+    }
+    Error::Io(in_use(&error, hint))
+}
+
+/// The text for a file that Windows does not replace, with the solutions.
+fn in_use(error: &io::Error, hint: Option<&str>) -> String {
+    let rights = match error.raw_os_error() {
+        Some(ACCESS_DENIED) => ", or you do not have the rights to replace it",
+        _ => "",
+    };
+    let hint = hint.map_or_else(String::new, |hint| format!(" {hint}"));
+    format!(
+        "the file is probably in use{rights}. Close the software that uses it, or save under \
+         another name.{hint} The old file is unchanged. Windows reports: {error}"
+    )
 }
 
 /// Write the content of `file` to the disk.
@@ -167,10 +207,9 @@ mod tests {
     use std::io::Write;
 
     use super::*;
-    use crate::error::Error;
 
     fn write_text(path: &Path, text: &str) -> Result<()> {
-        replace_file(path, |mut file| Ok(file.write_all(text.as_bytes())?))
+        replace_file(path, None, |mut file| Ok(file.write_all(text.as_bytes())?))
     }
 
     fn file_names(dir: &Path) -> Vec<String> {
@@ -209,7 +248,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a");
         write_text(&path, "old").unwrap();
-        let result = replace_file(&path, |mut file| {
+        let result = replace_file(&path, None, |mut file| {
             file.write_all(b"half")?;
             Err(Error::Io("disk full".into()))
         });
@@ -221,7 +260,7 @@ mod tests {
     #[test]
     fn the_unfinished_file_carries_the_name() {
         let dir = tempfile::tempdir().unwrap();
-        replace_file(&dir.path().join("store.arrow"), |_| {
+        replace_file(&dir.path().join("store.arrow"), None, |_| {
             let names = file_names(dir.path());
             assert!(matches!(&names[..], [name] if name.starts_with(".store.arrow.")));
             Ok(())
@@ -244,6 +283,74 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let result = write_text(&dir.path().join("missing/a"), "text");
         assert!(matches!(result, Err(Error::Io(_))));
+    }
+
+    #[test]
+    fn the_text_for_a_file_in_use_names_the_causes_and_solutions() {
+        let violation = io::Error::from_raw_os_error(SHARING_VIOLATION);
+        assert_eq!(
+            in_use(&violation, None),
+            format!(
+                "the file is probably in use. Close the software that uses it, or save under \
+                 another name. The old file is unchanged. Windows reports: {violation}"
+            )
+        );
+        let denied = io::Error::from_raw_os_error(ACCESS_DENIED);
+        assert_eq!(
+            in_use(&denied, Some("Read it again.")),
+            format!(
+                "the file is probably in use, or you do not have the rights to replace it. \
+                 Close the software that uses it, or save under another name. Read it again. \
+                 The old file is unchanged. Windows reports: {denied}"
+            )
+        );
+    }
+
+    #[cfg(windows)]
+    mod windows {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        use super::*;
+
+        const SHARE_READ: u32 = 1;
+        const SHARE_WRITE: u32 = 2;
+
+        fn error_of_writing(path: &Path) -> String {
+            let Err(Error::Io(message)) = write_text(path, "new") else {
+                panic!("the file was replaced");
+            };
+            assert!(message.contains("(os error "), "{message}");
+            assert_eq!(fs::read_to_string(path).unwrap(), "old");
+            assert_eq!(file_names(path.parent().unwrap()), ["a"]);
+            message
+        }
+
+        #[test]
+        fn the_error_for_a_file_in_use_has_a_solution() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("a");
+            write_text(&path, "old").unwrap();
+            // The first reader refuses the opening, and the second one the renaming.
+            for share in [SHARE_READ, SHARE_READ | SHARE_WRITE] {
+                let mut options = OpenOptions::new();
+                let reader = options.read(true).share_mode(share).open(&path).unwrap();
+                let message = error_of_writing(&path);
+                assert!(message.contains("in use"), "{message}");
+                drop(reader);
+            }
+        }
+
+        #[test]
+        fn a_write_protected_file_is_not_said_to_be_in_use() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("a");
+            write_text(&path, "old").unwrap();
+            let mut permissions = fs::metadata(&path).unwrap().permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(&path, permissions).unwrap();
+            let message = error_of_writing(&path);
+            assert!(!message.contains("in use"), "{message}");
+        }
     }
 
     #[cfg(unix)]
@@ -376,7 +483,7 @@ mod tests {
             let path = dir.path().join("a");
             write_text(&path, "old").unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-            replace_file(&path, |file| {
+            replace_file(&path, None, |file| {
                 assert_eq!(file.metadata()?.permissions().mode() & 0o777, 0o600);
                 Ok(())
             })

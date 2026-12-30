@@ -13,6 +13,10 @@ use crate::storage::replace_file::replace_file;
 use crate::store::DataStore;
 use crate::types::{Column, ColumnKey, ColumnShape, DType};
 
+/// Solution for a file that this process has mapped.
+const MAPPED_HINT: &str = "If the data come from this file, read it with mmap_threshold=None, \
+                           which loads it completely into memory.";
+
 /// Write a `DataStore` to an Arrow IPC file at `path`.
 ///
 /// The columns may be mapped from the file that is replaced.
@@ -45,7 +49,7 @@ fn write_columns(store: &DataStore, path: &Path) -> Result<()> {
     let schema = ArrowSchema::new_with_metadata(fields, schema_metadata);
     let batch = RecordBatch::try_new(Arc::new(schema), arrays)?;
 
-    replace_file(path, |file| {
+    replace_file(path, Some(MAPPED_HINT), |file| {
         let mut writer = FileWriter::try_new(file, batch.schema_ref())?;
         writer.write(&batch)?;
         Ok(writer.finish()?)

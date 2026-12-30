@@ -13,6 +13,6 @@ use crate::storage::replace_file;
 pub fn write_text(py: Python<'_>, path: PathBuf, text: &str) -> Result<()> {
     // The methods that write tables do not release the GIL. A table can share its memory
     // with a numpy array, which another thread could change.
-    py.detach(|| replace_file(&path, |mut file| Ok(file.write_all(text.as_bytes())?)))
+    py.detach(|| replace_file(&path, None, |mut file| Ok(file.write_all(text.as_bytes())?)))
         .map_err(|err| err.of_writing(&path))
 }
