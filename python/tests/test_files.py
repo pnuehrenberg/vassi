@@ -13,8 +13,9 @@ def test_a_replaced_file_keeps_its_permissions(tmp_path: Path) -> None:
     path = tmp_path / "project.json"
     write_file(path, "old")
     path.chmod(0o600)
+    mode = path.stat().st_mode
     write_file(path, "new")
-    assert (path.read_text(), path.stat().st_mode & 0o777) == ("new", 0o600)
+    assert (path.read_text(), path.stat().st_mode) == ("new", mode)
 
 
 def test_a_text_is_stored_as_utf_8(tmp_path: Path) -> None:

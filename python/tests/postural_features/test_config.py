@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose
 
+from tests._system_errors import NO_FILE
 from vassi.postural_features import (
     ConfigInfo,
     InputData,
@@ -60,7 +61,7 @@ Point("pose", 3).to(Point("target", 1), cross=True).magnitude().compile()
     ):
         path = tmp_path / "features.py"
         with pytest.raises(
-            ValueError, match=re.escape(f'ConfigError in "{path}": No such file')
+            ValueError, match=re.escape(f'ConfigError in "{path}": {NO_FILE}')
         ):
             _ = read(path_type(path))
         _ = path.write_text("x = (\n")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -149,9 +150,9 @@ def test_a_function_takes_a_path_object_and_a_string(
 @pytest.mark.parametrize(
     ("studies", "message"),
     [
-        (None, "no journal at 'runs/study.log'"),
-        ((), "journal 'runs/study.log' does not contain a study"),
-        (("a", "b"), "journal 'runs/study.log' contains 2 studies: 'a', 'b'"),
+        (None, "no journal at '{path}'"),
+        ((), "journal '{path}' does not contain a study"),
+        (("a", "b"), "journal '{path}' contains 2 studies: 'a', 'b'"),
     ],
 )
 def test_an_error_shows_the_path_as_text(
@@ -166,6 +167,7 @@ def test_an_error_shows_the_path_as_text(
     path.parent.mkdir()
     if studies is not None:
         _write_journal(path, *studies)
+    message = re.escape(message.format(path=path))
     with pytest.raises((FileNotFoundError, ValueError), match=message):
         _ = load_study(as_argument(path))
 

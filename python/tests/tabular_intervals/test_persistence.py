@@ -1,3 +1,4 @@
+import sys
 import warnings
 from pathlib import Path
 
@@ -156,13 +157,18 @@ class TestCSV:
     def test_to_csv_keeps_the_permissions_and_the_link(self, tmp_path: Path):
         path = tmp_path / "test.csv"
         path.touch(0o600)
+        mode = path.stat().st_mode
         link = tmp_path / "link.csv"
         link.symlink_to(path)
         IntervalTable(np.array([0.0]), np.array([0.5])).to_csv(link)
         assert path.read_text() == "start,stop\n0,0.5\n"
-        assert path.stat().st_mode & 0o777 == 0o600
+        assert path.stat().st_mode == mode
         assert link.is_symlink()
 
+    @pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="Windows does not replace a file that Python has open",
+    )
     def test_to_csv_does_not_change_an_open_file(self, tmp_path: Path):
         path = tmp_path / "test.csv"
         _ = path.write_text("old")

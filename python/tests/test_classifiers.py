@@ -142,6 +142,9 @@ _REFERENCE = np.array(
 )
 
 
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="XGBoost draws other rows with the same seed"
+)
 def test_shared_trees_equal_the_reference() -> None:
     X, y, weights = _inputs()
     model = SharedTreesClassifier(

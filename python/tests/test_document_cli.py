@@ -112,6 +112,8 @@ def test_cli_clipboard_spawns_background_helper(
     import vassi.core as core
 
     served: list[str] = []
+    # Other systems keep the copy without a helper.
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(core, "clipboard_available", lambda: True, raising=False)
     monkeypatch.setattr(cli, "_serve_clipboard_in_background", served.append)
     rc = main(["document", "feature_config", "--clipboard"])

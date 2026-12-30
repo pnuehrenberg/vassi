@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 
 import numpy as np
@@ -6,6 +7,7 @@ import pytest
 from numpy.typing import NDArray
 
 from tests._columns import as_record_field
+from tests._system_errors import NO_FOLDER
 from vassi.columnar_store import Schema
 from vassi.columnar_store.dtype import CategoricalDType, DType, FloatDType, IntDType
 from vassi.columnar_store.store import ColumnBuffer, DataStore
@@ -395,13 +397,14 @@ class TestToNumpyOwnership:
         assert store.column("x").ctypes.data == address
 
     def test_buffer_is_kept_if_the_copy_has_no_space(self, tmp_path: Path):
-        scratch_dir = tmp_path / "scratch"
-        scratch_dir.mkdir()
+        folder, scratch_dir = tmp_path / "folder", tmp_path / "scratch"
+        folder.mkdir()
+        scratch_dir.symlink_to(folder, target_is_directory=True)
         buf = ColumnBuffer(float, (2,), mmap_threshold=0, scratch_dir=scratch_dir)
         array = buf.to_numpy()
         array[:] = [1.0, 2.0]
-        scratch_dir.rmdir()
-        with pytest.raises(IOError, match="No such file or directory"):
+        scratch_dir.unlink()
+        with pytest.raises(IOError, match=re.escape(NO_FOLDER)):
             _ = buf.into_column()
         scratch_dir.mkdir()
         store = DataStore(Schema().column("x", float, None)).with_column(

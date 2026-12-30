@@ -539,12 +539,15 @@ def test_the_error_of_a_killed_worker_names_other_causes() -> None:
         pytest.raises(BrokenProcessPool) as raised,
         limited_process_pool(1, threads_per_worker=1) as pool,
     ):
-        pool.submit(signal.raise_signal, signal.SIGKILL).result()
+        pool.submit(os._exit, 1).result()
     (note,) = raised.value.__notes__
     assert note.startswith("If the output above contains 'An attempt has been made")
     assert "Otherwise, a worker crashed or was stopped" in note
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="workers do not inherit the pipe on Windows"
+)
 def test_the_workers_end_with_a_main_process_that_is_killed() -> None:
     function = _kill_the_main_process.__name__
     command = f"from {__name__} import {function}; {function}()"

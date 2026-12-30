@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from tests._system_errors import NO_FILE, NO_FOLDER
 from vassi.columnar_store import Schema
 from vassi.columnar_store.dtype import CategoricalDType, DType
 from vassi.columnar_store.store import Column, ColumnBuffer, DataStore
@@ -503,7 +504,7 @@ class TestCategories:
 class TestFiles:
     def test_file_that_does_not_exist(self, tmp_path: Path):
         path = tmp_path / "no.arrow"
-        message = f"cannot read '{path}': No such file or directory (os error 2)"
+        message = f"cannot read '{path}': {NO_FILE}"
         for read in (DataStore.from_file, Schema.from_file):
             with pytest.raises(OSError) as error:
                 _ = read(path)
@@ -522,9 +523,7 @@ class TestFiles:
         path = tmp_path / "no" / "store.arrow"
         with pytest.raises(OSError) as error:
             store.to_file(path)
-        assert error.value.args == (
-            f"cannot write '{path}': No such file or directory (os error 2)",
-        )
+        assert error.value.args == (f"cannot write '{path}': {NO_FOLDER}",)
 
     def test_store_without_data(self, tmp_path: Path):
         path = tmp_path / "store.arrow"
@@ -554,7 +553,7 @@ class TestFiles:
             assert error.value.args == (
                 (
                     f"cannot create a temp file in '{scratch}' for a memory-mapped "
-                    "column: No such file or directory (os error 2); "
+                    f"column: {NO_FOLDER}; "
                     "choose another directory with scratch_dir"
                 ),
             )

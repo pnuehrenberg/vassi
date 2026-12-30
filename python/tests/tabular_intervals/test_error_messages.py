@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tests._system_errors import IS_A_FOLDER, NO_FOLDER
 from tests.tabular_intervals.conftest import categorical_column
 from vassi.columnar_store import DTypeError, Schema
 from vassi.columnar_store.dtype import CategoricalDType
@@ -240,21 +241,20 @@ CSV_SCHEMA = (
 class TestCsv:
     def test_path_is_named(self, table: QuantizedIntervalTable, tmp_path: Path):
         path = tmp_path / "no" / "table.csv"
-        reason = "No such file or directory (os error 2)"
         assert_raises(
             OSError,
-            f"cannot read '{path}': {reason}",
+            f"cannot read '{path}': {NO_FOLDER}",
             lambda: IntervalTable.from_csv(path, CSV_SCHEMA),
             lambda: QuantizedIntervalTable.from_csv(path, CSV_SCHEMA),
         )
         assert_raises(
             OSError,
-            f"cannot write '{path}': {reason}",
+            f"cannot write '{path}': {NO_FOLDER}",
             lambda: table.to_csv(path),
         )
         assert_raises(
             OSError,
-            f"cannot read '{tmp_path}': Is a directory (os error 21)",
+            f"cannot read '{tmp_path}': {IS_A_FOLDER}",
             lambda: QuantizedIntervalTable.from_csv(tmp_path, CSV_SCHEMA),
         )
 

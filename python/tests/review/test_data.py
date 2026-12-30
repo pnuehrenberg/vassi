@@ -1,3 +1,4 @@
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -456,7 +457,7 @@ def test_project_file_with_relative_paths_and_single_videos(tmp_path: Path) -> N
     assert project.tracks == tmp_path / "t.arrow"
     assert project.videos == {
         "a": [tmp_path / "a.mp4"],
-        "b": [tmp_path / "1.mp4", Path("/2.mp4")],
+        "b": [tmp_path / "1.mp4", Path(tmp_path.anchor, "2.mp4")],
     }
     with pytest.raises(ValueError, match="must end with .json"):
         project.to_file(tmp_path / "labels.csv")
@@ -553,6 +554,9 @@ def test_column_with_too_many_texts_is_named(tmp_path: Path) -> None:
     assert (table.columns(), table.edited) == (before, False)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows does not have folders without write access"
+)
 def test_failed_save_keeps_the_file(observations_file: Path) -> None:
     session = Session(Project(observations={"labels": observations_file}), None, {})
     edit(session)
@@ -860,6 +864,7 @@ def test_saved_tables_keep_their_permissions(
     path = tmp_path / f"private{suffix}"
     write_table(load_table(observations_file, None).observations.table, path)
     path.chmod(0o600)
+    mode = path.stat().st_mode
     link = tmp_path / f"link{suffix}"
     link.symlink_to(path)
     session = Session(Project(observations={"labels": link}), None, {})
@@ -867,7 +872,7 @@ def test_saved_tables_keep_their_permissions(
     session.save_table("labels", link)
     assert read_table(path).stop.tolist() == [41, 59, 80, 99]
     assert link.is_symlink()
-    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.stat().st_mode == mode
 
 
 @pytest.mark.parametrize("way", ["relative", "link"])

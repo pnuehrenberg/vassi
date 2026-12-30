@@ -374,6 +374,7 @@ def test_replaced_file_is_not_sent_as_the_old_video(
     )
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems refuse the name")
 def test_folders_are_listed_without_names_that_are_not_text(tmp_path: Path) -> None:
     (tmp_path / "videos").mkdir()
     _ = (tmp_path / "labels.csv").write_text("")
