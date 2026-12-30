@@ -2485,6 +2485,16 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+all = [
+    { name = "av" },
+    { name = "fastapi" },
+    { name = "pydantic" },
+    { name = "scikit-learn" },
+    { name = "skia-python" },
+    { name = "starlette" },
+    { name = "uvicorn" },
+    { name = "xgboost" },
+]
 classifiers = [
     { name = "scikit-learn" },
     { name = "xgboost" },
@@ -2547,9 +2557,10 @@ requires-dist = [
     { name = "starlette", marker = "extra == 'review'", specifier = ">=0.40" },
     { name = "threadpoolctl", specifier = ">=3.5" },
     { name = "uvicorn", marker = "extra == 'review'", specifier = ">=0.30" },
+    { name = "vassi", extras = ["classifiers", "review"], marker = "extra == 'all'", editable = "." },
     { name = "xgboost", marker = "extra == 'classifiers'", specifier = ">=3.2" },
 ]
-provides-extras = ["classifiers", "review"]
+provides-extras = ["classifiers", "review", "all"]
 
 [package.metadata.requires-dev]
 dev = [

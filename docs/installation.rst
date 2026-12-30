@@ -140,6 +140,8 @@ not find vassi.
 Optional packages
 -----------------
 
+``pip install "vassi[all]"`` installs the packages of both groups. You can also choose one:
+
 - ``pip install "vassi[classifiers]"`` installs XGBoost, and scikit-learn, which vassi needs for
   all classifiers. On Linux, XGBoost needs about 300 MB.
 - ``pip install "vassi[review]"`` installs the packages of

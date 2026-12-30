@@ -49,6 +49,7 @@ review = [
     "starlette>=0.40",
     "uvicorn>=0.30",
 ]
+all = ["vassi[classifiers,review]"]
 
 [project.scripts]
 vassi = "vassi._cli:main"
