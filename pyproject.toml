@@ -62,8 +62,10 @@ dev = [
     # tests
     "pytest>=7.0",
     "xgboost>=3.2",
-    "mpi4py>=4.1.1,<5",
-    "openmpi>=5.0.11", # the MPI library and `mpiexec` for mpi4py
+    # `openmpi` contains the MPI library and `mpiexec` for mpi4py. Windows does not have
+    # this package, and the tests run without MPI there.
+    "mpi4py>=4.1.1,<5; sys_platform != 'win32'",
+    "openmpi>=5.0.11; sys_platform != 'win32'",
     "httpx>=0.27", # for the test client of fastapi
     "playwright>=1.48",
     # builds the page of vassi.review
