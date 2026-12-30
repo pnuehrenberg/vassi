@@ -8,6 +8,8 @@ import pytest
 from tests._links import require_links
 from vassi.containers import CategoryConfig
 from vassi.containers.dataset import Dataset
+from vassi.doc_fixtures.containers import annotated_predicted_dataset_two_cages
+from vassi.review import _observations
 from vassi.review._observations import Observations, Value
 from vassi.review._project import (
     Project,
@@ -24,6 +26,7 @@ from vassi.review._session import (
     load_table,
 )
 from vassi.review._tables import (
+    LEADING_COLUMNS,
     label_column,
     read_table,
     with_columns,
@@ -316,6 +319,44 @@ def test_values_that_do_not_fit_are_refused(observations_file: Path) -> None:
     for key in ("group", "actor"):
         with pytest.raises(ValueError, match="cannot be changed"):
             observations.set_value(0, key, "2")
+
+
+def test_columns_that_vassi_computes_cannot_be_changed(
+    observations_file: Path,
+) -> None:
+    dataset = annotated_predicted_dataset_two_cages().discretize()
+    tables = Session(Project(), dataset, {}).tables.values()
+    computed = {
+        key: table
+        for table in tables
+        for key in set(table.table.columns) - set(LEADING_COLUMNS)
+    }
+    assert len(computed) == 4
+    for key, table in computed.items():
+        with pytest.raises(ValueError, match=f"the column {key} cannot be changed"):
+            table.set_value(0, key, table.value(1, key))
+        # Nobody could write into a new column with this name.
+        with pytest.raises(ValueError, match=f"vassi computes the column {key}"):
+            load_table(observations_file, None).observations.add_column(key, "text")
+
+
+def test_backup_with_edits_of_a_computed_column(
+    observations_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = "mean_probability"
+    given = {"given": read_table(observations_file).with_column(key, np.full(4, 0.5))}
+    with monkeypatch.context() as context:
+        context.setattr(_observations, "READ_ONLY_COLUMNS", ())
+        first = Session(Project(), None, given)
+        first.change("given", lambda table: table.set_value(0, key, 0.7))
+    session = Session(Project(), None, given)
+    session.restore_backup("given", session.backup_time("given"))
+    session.save_table("given", tmp_path / "saved.arrow")
+    saved = read_table(tmp_path / "saved.arrow")
+    assert saved.column(key).tolist() == [0.7, 0.5, 0.5, 0.5]
+    table = session.tables["given"]
+    assert table.revert(0, 0) == [key]
+    assert table.value(0, key) == 0.5
 
 
 def test_table_without_actor_is_an_error(tmp_path: Path) -> None:

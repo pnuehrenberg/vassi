@@ -22,7 +22,15 @@ from ._tables import (
 )
 
 Value = int | float | str
-READ_ONLY_COLUMNS = ("group", "actor")
+# Columns of `predictions_with_true_category` and `annotations_with_predicted_category`
+COMPUTED_COLUMNS = (
+    "mean_probability",
+    "max_probability",
+    "true_category",
+    "predicted_category",
+)
+# The group and the actor identify an observation.
+READ_ONLY_COLUMNS = ("group", "actor", *COMPUTED_COLUMNS)
 CHECKBOX_LABELS = ["False", "True"]
 
 
@@ -109,7 +117,7 @@ class Observations:
         """
         before = self.value(row, key)
         if key in READ_ONLY_COLUMNS:
-            raise ValueError(f"the {key} of an observation cannot be changed")
+            raise ValueError(f"the column {key} cannot be changed")
         self.table = with_columns(self.table, {key: self._with_value(row, key, value)})
         after = self.value(row, key)
         if after != before:
@@ -174,6 +182,8 @@ class Observations:
             raise ValueError("the column needs a name")
         if key in self.table.columns:
             raise ValueError(f"the table already has a column {key}")
+        if key in COMPUTED_COLUMNS:
+            raise ValueError(f"vassi computes the column {key}. Choose another name")
         categories = CHECKBOX_LABELS if kind == "checkbox" else [""]
         codes = np.zeros(len(self.table), dtype=np.int64)
         self.table = with_columns(
