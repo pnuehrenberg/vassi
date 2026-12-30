@@ -52,10 +52,15 @@
     const labeled = column.categories.some((label) => label !== "");
     const first = (labeled ? null : creator) ?? root?.querySelector("input");
     first?.focus({ preventScroll: true });
+    // The list scrolls to the current label before its height is limited to the window.
+    requestAnimationFrame(() =>
+      root?.querySelector("[data-selected]")?.scrollIntoView({ block: "nearest" }),
+    );
   }
 </script>
 
-<div bind:this={root}>
+<!-- If the space is low, only the list of the labels gets smaller. -->
+<div bind:this={root} class="flex min-h-0 flex-col">
   {#if choices || column.kind === "category"}
     <OptionList
       label={column.title}

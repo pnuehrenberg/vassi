@@ -53,7 +53,8 @@
     {/if}
     <Popover.Content
       align="start"
-      class="p-0"
+      collisionPadding={8}
+      class="max-h-(--bits-popover-content-available-height) p-0"
       onOpenAutoFocus={(event) => {
         event.preventDefault();
         editor?.focus();

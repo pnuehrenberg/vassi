@@ -1248,6 +1248,47 @@ def test_a_discarded_text_does_not_return(
         _ = page.reload()
 
 
+def write_many_labels(path: Path) -> Path:
+    """Twelve observations, each with another category.
+
+    The categories of the rows in the middle are the last ones of the list.
+    """
+    rows = [f"one,0,category {(row + 5) % 12:02},{row},{row}" for row in range(12)]
+    _ = path.write_text("\n".join(["group,actor,category,start,stop", *rows]))
+    return path
+
+
+def check_fields_around_labels(page: Page, *fields: str) -> None:
+    """Only the labels scroll. The fields around them stay in the window."""
+    page.get_by_role("option").last.scroll_into_view_if_needed()
+    for field in fields:
+        named = page.get_by_label(field, exact=True)
+        expect(named.or_(page.get_by_placeholder(field))).to_be_in_viewport(ratio=0.99)
+
+
+def test_long_editor_of_a_cell_fits_into_the_window(
+    page: Page, server: Server, tracks_file: Path, tmp_path: Path
+) -> None:
+    page.set_viewport_size({"width": 1366, "height": 650})
+    file = write_many_labels(tmp_path / "labels.csv")
+    _ = open_widget(page, server, Project(tracks=tracks_file, observations={"a": file}))
+    values = page.get_by_label("Edit Category")
+    expect(values).to_have_count(10)
+    middle: int = values.evaluate_all(
+        """(cells) => cells.findIndex((cell) => {
+          const { bottom } = cell.getBoundingClientRect();
+          return bottom > innerHeight / 2;
+        })"""
+    )
+    for row in (middle - 1, middle):
+        label = values.nth(row).inner_text()
+        values.nth(row).click()
+        chosen = page.get_by_role("option", name=label, exact=True)
+        expect(chosen).to_be_in_viewport(ratio=0.99)
+        check_fields_around_labels(page, "Search", "New value")
+        close_menu(page)
+
+
 def test_click_beside_a_menu_only_closes_it(
     page: Page,
     server: Server,
