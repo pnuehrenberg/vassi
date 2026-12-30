@@ -46,6 +46,9 @@ function playbackError({ error }: HTMLVideoElement): Error {
     : new Error(message);
 }
 
+/** Limit of the wait for a picture after the event of its seek, in milliseconds. */
+const PICTURE_DELAY = 100;
+
 export class VideoSource implements Source {
   onframe: (shown: Shown) => void = ({ image }) => image?.close();
   onend: () => void = () => undefined;
@@ -54,6 +57,8 @@ export class VideoSource implements Source {
   private requested: number | null = null;
   /** Frame to seek after that. */
   private waiting: number | null = null;
+  /** Ends the wait for the picture of the last seek. */
+  private timer: ReturnType<typeof setTimeout> | undefined;
   private callback = 0;
 
   private constructor(
@@ -117,8 +122,16 @@ export class VideoSource implements Source {
     }
     // A frame that arrives while no callback is registered is not reported otherwise.
     const shown = this.report();
-    // Some files tell the time of a frame in a way in which it cannot be reached.
+    // The picture can come after the event.
     if (this.video.paused && shown !== null && requested !== null && shown !== requested) {
+      this.timer = setTimeout(() => this.check(requested), PICTURE_DELAY);
+    }
+  }
+
+  /** Some files tell the time of a frame in a way in which it cannot be reached. */
+  private check(requested: number) {
+    const shown = this.report();
+    if (shown !== null && shown !== requested) {
       this.onerror(new UnsupportedVideo(`the browser does not show frame ${requested}`));
     }
   }
@@ -128,6 +141,7 @@ export class VideoSource implements Source {
   }
 
   play() {
+    clearTimeout(this.timer);
     // The promise is rejected if the video is paused before it starts.
     this.video.play().catch(() => undefined);
   }
@@ -141,6 +155,7 @@ export class VideoSource implements Source {
       this.waiting = frame;
       return;
     }
+    clearTimeout(this.timer);
     this.requested = frame;
     this.video.currentTime = middleOfFrame(this.times, frame - this.offset);
   }
@@ -150,6 +165,7 @@ export class VideoSource implements Source {
   }
 
   close() {
+    clearTimeout(this.timer);
     this.video.cancelVideoFrameCallback(this.callback);
     this.video.onseeked = this.video.onended = this.video.onerror = null;
     this.video.removeAttribute("src");

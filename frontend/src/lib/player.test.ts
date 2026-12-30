@@ -1,6 +1,8 @@
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { ClockSource, Player, UnsupportedVideo, VideoSource } from "./player.svelte.ts";
 import type { Shown, Source } from "./player.svelte.ts";
+
+afterEach(() => void vi.useRealTimers());
 
 class FakeSource implements Source {
   onframe: (shown: Shown) => void = () => undefined;
@@ -172,6 +174,10 @@ class FakeVideo {
   shown = 0;
   private time = 0;
   requestVideoFrameCallback = () => 0;
+  cancelVideoFrameCallback = () => undefined;
+  removeAttribute = () => undefined;
+  load = () => undefined;
+  play = () => Promise.resolve();
   get currentTime() {
     return this.time;
   }
@@ -225,12 +231,39 @@ test("a seek waits for the event of the seek before it", async () => {
 });
 
 test("a frame that a seek does not reach is an error", async () => {
+  vi.useFakeTimers();
   const { video, source, errors } = await openVideo();
   source.seek(3);
   video.arrive();
   video.shown = 2;
   video.onseeked();
+  vi.runAllTimers();
   expect(errors).toEqual(["unsupported: the browser does not show frame 3"]);
+});
+
+test("the picture of a seek can come after its event", async () => {
+  vi.useFakeTimers();
+  const { video, source, frames, errors } = await openVideo();
+  source.seek(3);
+  video.onseeked();
+  video.arrive();
+  vi.runAllTimers();
+  expect([frames, errors]).toEqual([[0, 3], []]);
+});
+
+test.each<[string, (source: VideoSource) => void]>([
+  ["a seek", (source) => source.seek(5)],
+  ["playback", (source) => source.play()],
+  ["closing the video", (source) => source.close()],
+])("%s ends the wait for a picture", async (_, next) => {
+  vi.useFakeTimers();
+  const { video, source, errors } = await openVideo();
+  source.seek(3);
+  video.onseeked();
+  next(source);
+  video.shown = 5;
+  vi.runAllTimers();
+  expect(errors).toEqual([]);
 });
 
 test("a file that cannot be decoded completely is unsupported", async () => {
