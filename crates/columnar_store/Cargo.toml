@@ -22,7 +22,8 @@ py_backed_ndarray = { workspace = true, optional = true }
 pyo3 = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "linux", target_vendor = "apple"))'.dependencies]
-rustix = { version = "1.1.4", features = ["fs"] }
+# Earlier versions accept a part of the requested space on macOS.
+rustix = { version = "1.1.6", features = ["fs"] }
 
 [dev-dependencies]
 criterion = { workspace = true }

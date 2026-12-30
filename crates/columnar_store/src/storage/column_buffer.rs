@@ -21,9 +21,10 @@ enum BufferBacking<A> {
 
 /// Give `file` its size, and take the space for it where the file system can.
 ///
-/// Without the space, a write to a memory map of the file ends the process.
+/// Without the space, a later write to a memory map of the file can fail without an
+/// error in Python. On Linux the process ends, and on macOS the values are lost.
 fn reserve_space(file: &File, byte_size: u64) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
     {
         use rustix::fs::{FallocateFlags, fallocate};
         use rustix::io::{Errno, retry_on_intr};
@@ -549,27 +550,34 @@ mod tests {
         assert_eq!(arr.view().as_slice().unwrap(), &[1.0, 2.0, 3.0]);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
     #[test]
     fn a_mapped_buffer_beyond_the_space_of_its_directory_is_refused() {
-        // A tmpfs refuses a request beyond its size before it takes any memory.
-        let directory = std::path::Path::new("/dev/shm");
-        let Ok(space) = rustix::fs::statfs(directory) else {
+        // A tmpfs and APFS refuse a request beyond their size before they take any space.
+        #[cfg(target_os = "linux")]
+        let directory = std::path::PathBuf::from("/dev/shm");
+        #[cfg(target_vendor = "apple")]
+        let directory = tempfile::env::temp_dir();
+        let Ok(space) = rustix::fs::statfs(&directory) else {
             return;
         };
-        let is_tmpfs = space.f_type == 0x0102_1994;
-        if !is_tmpfs || space.f_blocks == 0 {
+        #[cfg(target_os = "linux")]
+        if space.f_type != 0x0102_1994 {
+            return;
+        }
+        if space.f_blocks == 0 {
             return;
         }
         let byte_size = (space.f_blocks as usize + 1) * space.f_bsize as usize;
         let policy = MmapPolicy {
             threshold_bytes: 0,
-            scratch_dir: Some(directory.to_path_buf()),
+            scratch_dir: Some(directory.clone()),
         };
         let Err(Error::Io(message)) = ColumnBuffer::<u8>::new(&[byte_size], Some(&policy)) else {
             panic!("a buffer without space for its data was created");
         };
-        for part in [&format!("{byte_size} bytes"), "/dev/shm", "scratch_dir"] {
+        let directory = directory.display().to_string();
+        for part in [&format!("{byte_size} bytes"), &directory, "scratch_dir"] {
             assert!(message.contains(part), "{message}");
         }
     }
