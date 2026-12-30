@@ -15,6 +15,8 @@ from concurrent.futures.process import BrokenProcessPool
 from contextlib import suppress
 from itertools import pairwise
 from pathlib import Path
+from types import ModuleType
+from typing import override
 
 import numpy as np
 import pytest
@@ -299,6 +301,26 @@ def test_environment_requires_mpi_raises_without_mpi4py(
     message = r"Environment\(require_mpi=True\) cannot import mpi4py: .*sys\.modules"
     with pytest.raises(RuntimeError, match=message):
         _ = Environment(require_mpi=True)
+
+
+def test_environment_without_an_mpi_library_names_the_solutions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """mpi4py raises this error at the import of ``mpi4py.MPI``."""
+
+    class WithoutLibrary(ModuleType):
+        @override
+        def __getattr__(self, name: str) -> object:
+            if name == "MPI":
+                raise RuntimeError("cannot load MPI library")
+            raise AttributeError(name)
+
+    monkeypatch.setitem(sys.modules, "mpi4py", WithoutLibrary("mpi4py"))
+    with pytest.raises(RuntimeError, match="cannot load MPI library") as raised:
+        _ = Environment()
+    (note,) = raised.value.__notes__
+    assert "module load" in note
+    assert "pip uninstall mpi4py" in note
 
 
 # -- pinned_to_one_thread ---------------------------------------------------

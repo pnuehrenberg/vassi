@@ -349,7 +349,8 @@ class Environment:
         Raises:
             RuntimeError: If ``require_mpi`` is ``True`` and mpi4py cannot be
                 imported. Also if mpi4py is installed but does not find an MPI
-                library, for example because its module is not loaded.
+                library, for example because its module is not loaded. If you do
+                not use MPI, uninstall mpi4py.
         """
         self._comm: Intracomm | None = None
         self._size: int = 1
@@ -366,6 +367,14 @@ class Environment:
                 msg = f"Environment(require_mpi=True) cannot import mpi4py: {error}"
                 raise RuntimeError(msg) from error
             return
+        except RuntimeError as error:
+            note = (
+                "mpi4py is installed, but MPI does not start. On a cluster, load the "
+                "module with the MPI library, for example with `module load openmpi`. "
+                "If you do not use MPI, run `pip uninstall mpi4py`."
+            )
+            error.add_note(note)
+            raise
         if self._size > 1:
             _install_mpi_abort_excepthook(self._comm)
 
