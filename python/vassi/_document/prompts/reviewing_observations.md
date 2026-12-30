@@ -140,12 +140,21 @@ you save.
    previous and next row, with the same filters and order. Space plays the video, and
    Left and Right show single frames.
 3. To correct an interval, go to its first or last frame and press I for the start or O
-   for the stop. You can also click on a value in the table. The session and the actor
-   of a row cannot be changed.
-4. To mark rows as checked, add a column with checkboxes with the plus button.
-5. With `vassi review`, save the table with the button `Save the table to a file` at the
+   for the stop.
+4. To correct another value, such as the category, press E, click on the button with the
+   three dots, or click on the video with the right mouse button. Each of them opens a
+   menu with the other values that you can change. You can also click on a value in the
+   table.
+5. To mark rows as checked, add a column with checkboxes with the plus button. You can
+   check the box in the table or in the menu.
+6. With `vassi review`, save the table with the button `Save the table to a file` at the
    top right. Change the proposed name, for example to `observations_reviewed.arrow`, to
    keep the first file. In a notebook, the next step saves it.
+
+The session and the actor of a row cannot be changed, and neither can the columns that
+vassi computes: `mean_probability`, `max_probability`, `true_category` and
+`predicted_category`. vassi does not compute them again after you correct the category,
+start or stop of a row. Only the duration follows the start and the stop.
 
 Every row has a history of its edits, and can go back to the state before any of them.
 To delete rows, turn on `Allow deleting rows` in the table settings.
