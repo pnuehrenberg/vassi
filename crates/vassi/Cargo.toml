@@ -13,8 +13,9 @@ crate-type = ["cdylib"]
 
 [features]
 python = ["dep:pyo3", "dep:arboard", "dep:containers", "containers/python"]
-# The extension does not link to libpython, and the tests have to.
-pymodule = ["python", "pyo3/extension-module"]
+# The extension does not link to libpython, and the tests have to. With `abi3`, one
+# compiled module works with Python 3.12 and later.
+pymodule = ["python", "pyo3/extension-module", "pyo3/abi3-py312"]
 
 [dependencies]
 containers = { workspace = true, optional = true }

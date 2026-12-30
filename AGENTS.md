@@ -89,6 +89,9 @@ the page of the run, and approves its upload to PyPI.
 - The recipes compile `vassi.core` without optimization. `uv run` and `uv sync` outside of a
   recipe compile it with optimization, which takes longer after a change in Rust. Run tests
   with `just test-python`, and measure speed with `uv run`.
+- An old clone can still have a compiled module for only one version of Python,
+  `python/vassi/core.cpython-*.so` (`core.cp3*.pyd` on Windows). Python loads it instead of
+  the new module. Delete it.
 - `uv build`, and `uv sync --no-dev` in a new environment, fail because uv builds vassi with
   the maturin in `.venv`, which the groups `dev` and `docs` install.
 - A newer version of Rust can report more in `just lint`. Correct the code in a commit of its
