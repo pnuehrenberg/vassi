@@ -391,7 +391,12 @@ def test_errors_of_files_are_explained(tmp_path: Path) -> None:
     assert explain(caught.value) == f"Invalid data found when processing input: {file}"
 
 
-@pytest.mark.parametrize("background", [False, True])
+without_nohup = pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows does not have nohup"
+)
+
+
+@pytest.mark.parametrize("background", [False, pytest.param(True, marks=without_nohup)])
 def test_command_opens_its_files_and_cleans_up(
     tracks_file: Path,
     observations_file: Path,
@@ -418,6 +423,10 @@ def test_command_opens_its_files_and_cleans_up(
         stderr=subprocess.PIPE,
         text=True,
         env=environment,
+        # Windows sends the signal below to all processes of a group.
+        creationflags=(
+            subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+        ),
     )
     assert process.stdout is not None
     (address,) = re.findall(r"http\S+", process.stdout.readline())
@@ -431,8 +440,10 @@ def test_command_opens_its_files_and_cleans_up(
             "order": [{"key": "stop", "descending": True}],
         }
         assert len(list(temporary.iterdir())) == 1
-        # The signal of a closed terminal.
-        process.send_signal(signal.SIGHUP)
+        # The signal of a closed terminal, or of Ctrl+Break on Windows.
+        process.send_signal(
+            signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGHUP
+        )
         if background:
             time.sleep(0.5)
             assert client.get(f"{address}api/state").status_code == 200

@@ -49,9 +49,9 @@ def run(
     def stop(_signal: int, _frame: FrameType | None) -> None:
         server.stop()
 
-    # A normal exit deletes the temporary files. `nohup` ignores the second signal.
-    # Windows does not have it.
-    for name in {"SIGTERM", "SIGHUP"} & set(Signals.__members__):
+    # A normal exit deletes the temporary files. A closed terminal sends SIGHUP, which
+    # `nohup` ignores. Ctrl+Break on Windows sends SIGBREAK.
+    for name in {"SIGTERM", "SIGHUP", "SIGBREAK"} & set(Signals.__members__):
         if getsignal(Signals[name]) is not SIG_IGN:
             _ = signal(Signals[name], stop)
     with suppress(KeyboardInterrupt):
