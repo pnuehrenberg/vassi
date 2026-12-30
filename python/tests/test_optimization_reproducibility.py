@@ -57,8 +57,6 @@ import optuna
 import pytest
 from optuna.distributions import FloatDistribution
 from optuna.samplers import TPESampler
-from optuna.storages import JournalStorage
-from optuna.storages.journal import JournalFileBackend, JournalFileSymlinkLock
 
 from tests._optimization_fixtures import (
     ContinuousParams,
@@ -66,6 +64,7 @@ from tests._optimization_fixtures import (
     SeededSamplerFactory,
     SeedRecordingCollector,
     StubClassifier,
+    open_journal,
     recorded_trial_seeds,
     repeat_trial,
     tiny_dataset_factory,
@@ -295,16 +294,11 @@ def test_reopening_a_journal_takes_its_sampler_from_the_slot(tmp_path: Path) -> 
     """
     storage_path = tmp_path / "study.log"
 
-    def journal() -> JournalStorage:
-        """A fresh handle on the journal, as every worker opens its own."""
-        lock = JournalFileSymlinkLock(str(storage_path))
-        return JournalStorage(JournalFileBackend(str(storage_path), lock_obj=lock))
-
     def reopen(sampler: TPESampler | None) -> optuna.Study:
         """Create or reattach the study, as rank 0 and a worker each do."""
         return optuna.create_study(
             study_name="reopened",
-            storage=journal(),
+            storage=open_journal(storage_path),
             sampler=sampler,
             direction="maximize",
             load_if_exists=True,

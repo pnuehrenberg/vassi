@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tests._links import require_links
 from tests.tabular_intervals.conftest import (
     FLOAT_TABLE_REJECTS_INT,
     QUANTIZED_TABLE_REJECTS_FLOAT,
@@ -155,6 +156,7 @@ class TestCSV:
             t.to_csv("/nonexistent/dir/test.csv")
 
     def test_to_csv_keeps_the_permissions_and_the_link(self, tmp_path: Path):
+        require_links(tmp_path)
         path = tmp_path / "test.csv"
         path.touch(0o600)
         mode = path.stat().st_mode

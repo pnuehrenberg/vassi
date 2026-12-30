@@ -11,13 +11,13 @@ from pathlib import Path
 
 import optuna
 import pytest
-from optuna.storages import JournalStorage
-from optuna.storages.journal import JournalFileBackend
 
+from tests._links import require_links
 from tests._optimization_fixtures import (
     IntParams,
     StubClassifier,
     compare_weights,
+    open_journal,
     tiny_dataset_factory,
     tiny_factory,
     tiny_sampling_fn,
@@ -63,7 +63,7 @@ def _compare(storage_path: Path | str) -> None:
 
 def _write_journal(path: Path, *names: str) -> None:
     """Write a journal with these studies, using only Optuna."""
-    storage = JournalStorage(JournalFileBackend(str(path)))
+    storage = open_journal(path)
     for name in names:
         _ = optuna.create_study(study_name=name, storage=storage)
 
@@ -206,8 +206,12 @@ def test_a_journal_and_its_lock_have_the_names_that_optuna_gives_them(
     name: str, lock: LockKind, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A search can continue a journal while other processes still write to it."""
+    is_link = name == "link.log"
+    if is_link or lock == "symlink":
+        require_links(tmp_path)
     monkeypatch.chdir(tmp_path)
-    Path("link.log").symlink_to("target.log")
+    if is_link:
+        Path(name).symlink_to("target.log")
     _write_journal(Path(name), "running")
     study = load_study(name, lock=lock)
     before = _names(tmp_path)
@@ -237,6 +241,7 @@ def test_a_user_who_cannot_create_symbolic_links_can_write_a_journal(
 def test_a_search_from_zero_deletes_the_journal_and_a_lock_that_was_left(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    require_links(tmp_path)
     journal, lock = tmp_path / "study.log", tmp_path / "study.log.lock"
     _write_journal(journal, "old")
     lock.symlink_to(journal)

@@ -20,6 +20,8 @@ import numpy as np
 import numpy.typing as npt
 import optuna
 import pytest
+from optuna.storages import JournalStorage
+from optuna.storages.journal import JournalFileBackend, JournalFileOpenLock
 
 from tests._columns import (
     build_dyad_annotations,
@@ -79,6 +81,12 @@ from vassi.trajectory.trajectory import QuantizedTrajectoryView
 _T_TIMESTEPS = 240
 _FG_INTERVAL_LEN = 12
 _N_FG_INTERVALS_PER_GROUP = 8
+
+
+def open_journal(path: Path) -> JournalStorage:
+    """Open a journal with only Optuna, and with a lock that is not a symbolic link."""
+    lock = JournalFileOpenLock(str(path))
+    return JournalStorage(JournalFileBackend(str(path), lock_obj=lock))
 
 
 def _dataset_with_foreground(foreground: list[str], *, seed: int) -> AnnotatedDataset:

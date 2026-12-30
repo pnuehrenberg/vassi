@@ -7,6 +7,7 @@ import pytest
 from numpy.typing import NDArray
 
 from tests._columns import as_record_field
+from tests._links import require_links
 from tests._system_errors import NO_FOLDER
 from vassi.columnar_store import Schema
 from vassi.columnar_store.dtype import CategoricalDType, DType, FloatDType, IntDType
@@ -397,6 +398,7 @@ class TestToNumpyOwnership:
         assert store.column("x").ctypes.data == address
 
     def test_buffer_is_kept_if_the_copy_has_no_space(self, tmp_path: Path):
+        require_links(tmp_path)
         folder, scratch_dir = tmp_path / "folder", tmp_path / "scratch"
         folder.mkdir()
         scratch_dir.symlink_to(folder, target_is_directory=True)

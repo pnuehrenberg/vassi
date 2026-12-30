@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tests._links import require_links
 from vassi.containers import CategoryConfig
 from vassi.containers.dataset import Dataset
 from vassi.review._observations import Observations, Value
@@ -738,6 +739,7 @@ def test_project_with_unknown_fields_is_an_error(tmp_path: Path) -> None:
 def test_session_is_built_from_files_and_objects(
     tracks_file: Path, observations_file: Path, videos: dict[str, Path], tmp_path: Path
 ) -> None:
+    require_links(tmp_path)
     folder = tmp_path / "videos"
     folder.mkdir()
     for name in ("two_1.mp4", "two_2.mp4", "one.mp4"):
@@ -895,6 +897,7 @@ def test_changes_of_a_project_leave_the_other_files() -> None:
 def test_saved_tables_keep_their_permissions(
     observations_file: Path, tmp_path: Path, suffix: str
 ) -> None:
+    require_links(tmp_path)
     path = tmp_path / f"private{suffix}"
     write_table(load_table(observations_file, None).observations.table, path)
     path.chmod(0o600)
@@ -917,6 +920,7 @@ def test_a_changed_file_is_recognized_by_another_path(
     folder.mkdir()
     other = folder / ".." / observations_file.name
     if way == "link":
+        require_links(tmp_path)
         other = folder / "link.csv"
         other.symlink_to(observations_file)
     session = Session(Project(observations={"labels": other}), None, {})

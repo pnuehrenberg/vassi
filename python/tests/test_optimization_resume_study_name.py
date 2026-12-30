@@ -17,6 +17,7 @@ from tests._optimization_fixtures import (
 from vassi.optimization.experiment import as_factory
 from vassi.optimization.scoring import macro_f1_foreground_all_levels
 from vassi.optimization.search import (
+    DEFAULT_LOCK,
     _make_storage,  # pyright: ignore[reportPrivateUsage]
     _resolve_resume_target,  # pyright: ignore[reportPrivateUsage]
     run_optuna_hyperparameter_search,
@@ -25,13 +26,13 @@ from vassi.optimization.search import (
 
 def _journal_with(path: Path, names: list[str]) -> None:
     """Create one study per requested name inside a single journal."""
-    storage = _make_storage(path, "symlink")
+    storage = _make_storage(path, DEFAULT_LOCK)
     for name in names:
         _ = optuna.create_study(study_name=name, storage=storage, direction="maximize")
 
 
 def _study_names(path: Path) -> list[str]:
-    return optuna.get_all_study_names(storage=_make_storage(path, "symlink"))
+    return optuna.get_all_study_names(storage=_make_storage(path, DEFAULT_LOCK))
 
 
 def test_an_absent_journal_keeps_the_generated_name(tmp_path: Path) -> None:
@@ -42,7 +43,7 @@ def test_an_absent_journal_keeps_the_generated_name(tmp_path: Path) -> None:
     run that writes somewhere unintended.
     """
     path = tmp_path / "study.log"
-    resolved = _resolve_resume_target(path, "symlink", fallback="generated")
+    resolved = _resolve_resume_target(path, DEFAULT_LOCK, fallback="generated")
     assert resolved == "generated"
     assert not path.exists()
 
@@ -52,7 +53,7 @@ def test_an_empty_journal_keeps_the_generated_name(tmp_path: Path) -> None:
     path = tmp_path / "study.log"
     _journal_with(path, [])
     assert path.is_file()
-    resolved = _resolve_resume_target(path, "symlink", fallback="generated")
+    resolved = _resolve_resume_target(path, DEFAULT_LOCK, fallback="generated")
     assert resolved == "generated"
 
 
@@ -60,7 +61,7 @@ def test_the_single_study_is_attached_to_whatever_it_is_named(tmp_path: Path) ->
     """The name a previous run generated is unguessable, so it is read back."""
     path = tmp_path / "study.log"
     _journal_with(path, ["vassi-opt-0123456789ab"])
-    resolved = _resolve_resume_target(path, "symlink", fallback="generated")
+    resolved = _resolve_resume_target(path, DEFAULT_LOCK, fallback="generated")
     assert resolved == "vassi-opt-0123456789ab"
 
 
@@ -69,7 +70,7 @@ def test_several_studies_raise_and_name_them(tmp_path: Path) -> None:
     path = tmp_path / "study.log"
     _journal_with(path, ["alpha", "beta"])
     with pytest.raises(ValueError, match="study_name") as excinfo:
-        _ = _resolve_resume_target(path, "symlink", fallback="generated")
+        _ = _resolve_resume_target(path, DEFAULT_LOCK, fallback="generated")
     message = str(excinfo.value)
     assert "contains 2 studies: 'alpha', 'beta'" in message
     assert "resume=False to delete the journal" in message

@@ -13,13 +13,12 @@ from types import ModuleType
 
 import optuna
 import pytest
-from optuna.storages import JournalStorage
-from optuna.storages.journal import JournalFileBackend
 
 from tests._optimization_fixtures import (
     ContinuousParams,
     IntParams,
     StubClassifier,
+    open_journal,
     tiny_dataset_factory,
     tiny_factory,
     tiny_sampling_fn,
@@ -404,7 +403,7 @@ def test_a_study_without_trials_takes_another_class(tmp_path: Path) -> None:
     journal = tmp_path / "study.log"
     study = optuna.create_study(
         study_name="provenance",
-        storage=JournalStorage(JournalFileBackend(str(journal))),
+        storage=open_journal(journal),
         direction="maximize",
     )
     study.set_user_attr("params_class", "IntParams")

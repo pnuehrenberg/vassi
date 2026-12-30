@@ -15,6 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import override
 
+from tests._links import require_links
 from tests._paths import REPO
 
 DOCS_SOURCE = REPO / "docs"
@@ -81,6 +82,7 @@ def build_site() -> Site:
     own location. A copy of both keeps a build out of the tracked pages.
     """
     folder = TemporaryDirectory(prefix="vassi_docs_")
+    require_links(Path(folder.name))
     site = Site(folder, "")
     _ = shutil.copytree(
         DOCS_SOURCE,
