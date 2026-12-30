@@ -1,5 +1,6 @@
-# Uploads the source package to PyPI after a release with a tag such as v0.1.0 is published
-# on GitHub. The environment `pypi` stops before the upload until the owner approves it.
+# Uploads the source package and the wheels to PyPI after a release with a tag such as
+# v0.1.0 is published on GitHub. `tests.yml` builds and tests them. The environment `pypi`
+# stops before the upload until the owner approves it.
 name: Publish
 
 on:
@@ -10,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  version:
     # The release `example-data` contains only data.
     if: startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
@@ -27,35 +28,12 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-
-      - name: Build the page of vassi.review
-        run: |
-          npm --prefix frontend ci
-          npm --prefix frontend run build
-
-      - name: Build the source package
-        run: pipx run maturin==1.17.3 sdist --out dist
-
-      - name: Check the source package
-        run: |
-          for file in python/vassi/review/static/*; do
-            if ! tar -tzf dist/*.tar.gz | grep -F "/$file"; then
-              echo "::error::$file is missing in the source package."
-              exit 1
-            fi
-          done
-          pipx run twine==7.0.0 check --strict dist/*
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: source-package
-          path: dist/
+  tests:
+    needs: version
+    uses: ./.github/workflows/tests.yml
 
   publish:
-    needs: build
+    needs: tests
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -63,7 +41,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: source-package
+          pattern: package-*
+          merge-multiple: true
           path: dist/
 
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

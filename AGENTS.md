@@ -79,8 +79,10 @@ the tests with MPI.
 
 To release a version, set it in `pyproject.toml` and `Cargo.toml`, run `just ci`, commit the
 two lock files too, and push. Then publish a release on GitHub with the tag `v<version>`.
-`.github/workflows/publish.yml` builds the source package. The owner tests the package from
-the page of the run, and approves its upload to PyPI.
+`.github/workflows/publish.yml` builds the source package and the wheels, and runs the same
+tests. Then the owner approves the upload to PyPI. The page of the run has the files. If
+GitHub cancels a job because it lacks a free machine, run `gh run rerun <id> --failed`. It
+repeats the failed and cancelled jobs, with the files of the other jobs.
 
 ## Traps
 
