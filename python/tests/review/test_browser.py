@@ -151,16 +151,20 @@ def last_frame(page: Page) -> int:
     return int(slider(page).get_by_role("slider").get_attribute("aria-valuemax") or 0)
 
 
-def slider_box(page: Page) -> FloatRect:
-    """The place of the slider. The dialog is smaller until it is open completely."""
-    page.get_by_role("dialog").evaluate(
-        """async (dialog) => {
-          for (const { finished } of dialog.getAnimations()) await finished;
+def final_box(element: Locator, opened: Locator) -> FloatRect:
+    """The place of an element after a dialog or menu is open completely."""
+    opened.evaluate(
+        """async (opened) => {
+          for (const { finished } of opened.getAnimations()) await finished;
         }"""
     )
-    box = slider(page).bounding_box()
+    box = element.bounding_box()
     assert box is not None
     return box
+
+
+def slider_box(page: Page) -> FloatRect:
+    return final_box(slider(page), page.get_by_role("dialog"))
 
 
 def go_to(page: Page, frame: int) -> None:
@@ -176,6 +180,30 @@ def choose(page: Page, field: str, option: str) -> None:
     page.get_by_label(field, exact=True).click()
     page.get_by_role("option", name=option, exact=True).click()
     expect(page.get_by_role("option")).to_have_count(0)
+
+
+def edit_menu(page: Page) -> Locator:
+    """The menu with the values of the observation in the video dialog."""
+    return page.locator("[data-slot=popover-content]")
+
+
+def edit_line(page: Page, title: str) -> Locator:
+    """The line of a column in this menu."""
+    return edit_menu(page).get_by_role("option", name=re.compile(f"^{title}"))
+
+
+def hold_next_edit(page: Page) -> list[Route]:
+    """The next request for an edit. It waits until the test continues it."""
+    waiting: list[Route] = []
+
+    def hold(route: Route) -> None:
+        if route.request.method == "PATCH" and not waiting:
+            waiting.append(route)
+        else:
+            route.continue_()
+
+    _ = page.route(re.compile(r"api/tables/\w+$"), hold)
+    return waiting
 
 
 def save_table(page: Page, path: Path) -> None:
@@ -247,6 +275,20 @@ def video_project(
         observations={"labels": observations},
         videos={"one": list(videos)},
         settings={"render": render},
+    )
+
+
+def plain_project(
+    tracks: Path, observations: Path, hidden_columns: list[JsonValue] | None = None
+) -> Project:
+    """A project that shows the tracks on a plain color."""
+    return Project(
+        tracks=tracks,
+        observations={"labels": observations},
+        settings={
+            "render": {"background": "color"},
+            "table": {"hiddenColumns": hidden_columns or []},
+        },
     )
 
 
@@ -441,11 +483,7 @@ def test_dialog_moves_through_the_rows_of_the_table(
 def test_keys_belong_to_the_video_in_fullscreen_mode(
     page: Page, server: Server, tracks_file: Path, observations_file: Path
 ) -> None:
-    project = Project(
-        tracks=tracks_file,
-        observations={"labels": observations_file},
-        settings={"render": {"background": "color"}},
-    )
+    project = plain_project(tracks_file, observations_file)
     _ = open_widget(page, server, project)
     page.get_by_label("Show the video").first.click()
     expect(frame_label(page)).to_have_text("Frame 0")
@@ -454,7 +492,13 @@ def test_keys_belong_to_the_video_in_fullscreen_mode(
     expect(leave).to_be_visible()
     page.keyboard.press("ArrowRight")
     expect(frame_label(page)).to_have_text("Frame 1")
-    # The same after a click on a button, and after the settings are closed.
+    # The same after a click on a button, and after a menu or the settings are closed.
+    page.keyboard.press("e")
+    expect(edit_menu(page)).to_be_visible()
+    page.keyboard.press("ArrowRight")
+    close_menu(page)
+    page.keyboard.press("ArrowRight")
+    expect(frame_label(page)).to_have_text("Frame 2")
     page.get_by_label("Looped playback").click()
     page.keyboard.press("Space")
     expect(page.get_by_label("Pause", exact=True)).to_be_visible()
@@ -470,6 +514,319 @@ def test_keys_belong_to_the_video_in_fullscreen_mode(
     expect(leave).to_have_count(0)
     page.keyboard.press("ArrowRight")
     expect(frame_label(page)).to_have_text("Frame 11")
+    # The menu stays open if the browser leaves the mode.
+    page.get_by_role("dialog").get_by_label("Fullscreen").click()
+    expect(leave).to_be_visible()
+    page.keyboard.press("e")
+    edit_line(page, "Category").click()
+    page.evaluate("document.exitFullscreen()")
+    expect(leave).to_have_count(0)
+    expect(page.get_by_placeholder("Search")).to_be_focused()
+    close_menu(page)
+    page.keyboard.press("ArrowRight")
+    expect(frame_label(page)).to_have_text("Frame 12")
+
+
+def test_menu_edits_the_values_of_the_observation(
+    page: Page, server: Server, tracks_file: Path, tmp_path: Path
+) -> None:
+    file = tmp_path / "labels.csv"
+    _ = file.write_text(
+        "group,actor,recipient,category,start,stop,"
+        + "mean_probability,note,score,true_category,valid,week\n"
+        + "one,0,1,chase,20,39,0.9,,0.5,False,False,1\n"
+        + "one,1,2,approach,60,80,0.8,,0.25,True,True,2\n"
+    )
+    project = plain_project(tracks_file, file, ["week"])
+    session = open_widget(page, server, project)
+    # The table shows the values that vassi has computed as text.
+    row = page.locator("tbody tr").first
+    expect(row.get_by_role("checkbox")).to_have_count(1)
+    edits = row.locator("[aria-label^=Edit]")
+    names = "(elements) => elements.map((element) => element.ariaLabel.slice(5))"
+    assert edits.evaluate_all(names) == [
+        *("Recipient", "Category", "Start", "Stop", "Note", "Score")
+    ]
+
+    page.get_by_label("Show the video").first.click()
+    expect(frame_label(page)).to_have_text("Frame 0")
+    menu, options = edit_menu(page), edit_menu(page).get_by_role("option")
+    title = page.locator("[data-slot=dialog-title]")
+    page.get_by_label("Edit values").click()
+    expect(options).to_have_text(
+        ["Recipient 1", "Category chase", "Note \u2013", "Score 0.500", "Valid"]
+    )
+    edit_line(page, "Category").click()
+    options.filter(has_text="approach").click()
+    expect(menu).to_have_count(0)
+    expect(title).to_contain_text("approach")
+
+    # The keys choose a line, and belong to the video again after Escape.
+    for key in ("e", "ArrowRight", "i", "ArrowDown", "Enter"):
+        page.keyboard.press(key)
+    expect(page.get_by_placeholder("Search")).to_be_focused()
+    page.get_by_label("Back", exact=True).click()
+    expect(edit_line(page, "Category")).to_have_attribute("data-selected", "")
+    close_menu(page)
+    page.keyboard.press("ArrowRight")
+    expect(frame_label(page)).to_have_text("Frame 1")
+
+    page.keyboard.press("e")
+    edit_line(page, "Recipient").click()
+    expect(options).to_have_text(["1", "2"])
+    expect(page.get_by_label("New value")).to_have_count(0)
+    options.last.click()
+    expect(menu).to_have_count(0)
+    page.keyboard.press("e")
+    edit_line(page, "Note").click()
+    expect(page.get_by_label("New value")).to_be_focused()
+    page.keyboard.type("unclear")
+    page.keyboard.press("Enter")
+    expect(menu).to_have_count(0)
+    page.keyboard.press("e")
+    edit_line(page, "Score").click()
+    page.get_by_role("spinbutton", name="Score").fill("")
+    page.keyboard.press("Enter")
+    expect(menu).to_contain_text("Input must be numeric.")
+    page.keyboard.type("0.75")
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(menu).to_have_count(0)
+
+    # A checkbox changes at once, and the menu stays open.
+    page.keyboard.press("e")
+    valid = edit_line(page, "Valid")
+    valid.click()
+    expect(valid).to_be_checked()
+    page.keyboard.press("Space")
+    expect(valid).not_to_be_checked()
+    page.keyboard.press("Enter")
+    expect(valid).to_be_checked()
+    # Screen readers read the state of the line. A click of a script on the checkbox
+    # itself changes it once.
+    checkbox = valid.locator("[data-slot=checkbox]")
+    expect(checkbox).to_have_attribute("inert", "")
+    checkbox.evaluate("(element) => element.click()")
+    expect(valid).not_to_be_checked()
+    valid.click()
+    expect(valid).to_be_checked()
+    close_menu(page)
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    expect(row.get_by_role("checkbox")).to_be_checked()
+    table = session.tables["labels"]
+    assert [table.value(0, key) for key in ("category", "recipient", "note")] == [
+        *("approach", 2, "unclear")
+    ]
+    assert (table.value(0, "score"), table.value(0, "valid")) == (0.75, "True")
+    checked = [edit["after"] for edit in table.history[0] if edit["column"] == "valid"]
+    assert checked == ["True", "False", "True", "False", "True"]
+
+
+def test_tab_stays_in_the_lines_of_the_menu(
+    page: Page, server: Server, tracks_file: Path, observations_file: Path
+) -> None:
+    project = plain_project(tracks_file, observations_file)
+    _ = open_widget(page, server, project)
+    page.get_by_label("Show the video").first.click()
+    expect(frame_label(page)).to_have_text("Frame 0")
+    lines = edit_menu(page).get_by_role("listbox", name="Edit values")
+
+    def check_keys() -> None:
+        page.keyboard.press("e")
+        for key in ("Tab", "Shift+Tab", "Shift+Tab"):
+            expect(lines).to_be_focused()
+            page.keyboard.press(key)
+        expect(lines).to_be_focused()
+        for title in ("Category", "Score"):
+            page.keyboard.press("ArrowDown")
+            line = edit_line(page, title)
+            expect(line).to_have_attribute("data-selected", "")
+            # Screen readers read the line with this id.
+            marked = line.get_attribute("id")
+            assert marked is not None
+            expect(lines).to_have_attribute("aria-activedescendant", marked)
+        close_menu(page)
+
+    check_keys()
+    page.get_by_role("dialog").get_by_label("Fullscreen").click()
+    expect(page.get_by_label("Leave fullscreen mode")).to_be_visible()
+    check_keys()
+    expect(page.locator("[data-slot=dialog-title]")).to_contain_text("chase")
+
+
+def test_menu_belongs_to_one_observation(
+    page: Page, server: Server, tracks_file: Path, tmp_path: Path
+) -> None:
+    file = tmp_path / "labels.csv"
+    _ = file.write_text(
+        "group,actor,category,start,stop,valid\n"
+        + "one,0,chase,20,39,False\none,1,approach,60,80,False\n"
+    )
+    _ = open_widget(page, server, plain_project(tracks_file, file))
+    page.get_by_label("Show the video").first.click()
+    title, valid = page.locator("[data-slot=dialog-title]"), edit_line(page, "Valid")
+    hold_closing_menus(page)
+    waiting = hold_next_edit(page)
+    page.keyboard.press("e")
+    with page.expect_request(lambda request: request.method == "PATCH"):
+        valid.click()
+    expect(valid).to_be_checked()
+    for key in ("Escape", "ArrowDown", "e"):
+        page.keyboard.press(key)
+    expect(title).to_contain_text("approach")
+    expect(edit_menu(page)).to_have_attribute("data-state", "open")
+    expect(valid).not_to_be_checked()
+    valid.click()
+    expect(valid).to_be_checked()
+    waiting[0].continue_()
+    checkboxes = page.locator("tbody [data-slot=checkbox]")
+    for row in range(2):
+        expect(checkboxes.nth(row)).to_have_attribute("data-state", "checked")
+    category, created = edit_line(page, "Category"), page.get_by_label("New value")
+    category.click()
+    created.fill("discarded")
+    page.keyboard.press("Escape")
+    page.keyboard.press("e")
+    category.click()
+    expect(created).to_have_value("")
+    # Assistive software can press a button beside the open menu.
+    created.fill("discarded")
+    page.get_by_label("Previous observation").evaluate("(button) => button.click()")
+    expect(title).to_contain_text("chase")
+    expect(edit_menu(page)).to_have_count(0)
+    expect(frame_label(page)).to_have_text("Frame 0")
+    page.keyboard.press("ArrowRight")
+    expect(frame_label(page)).to_have_text("Frame 1")
+
+
+def test_long_editor_of_the_menu_fits_into_the_window(
+    page: Page, server: Server, tracks_file: Path, tmp_path: Path
+) -> None:
+    page.set_viewport_size({"width": 1366, "height": 650})
+    project = plain_project(tracks_file, write_many_labels(tmp_path / "labels.csv"))
+    _ = open_widget(page, server, project)
+    page.get_by_label("Show the video").first.click()
+    expect(frame_label(page)).to_have_text("Frame 0")
+    stage = final_box(page.locator(".stage"), page.get_by_role("dialog"))
+    x = stage["x"] + stage["width"] / 2
+    for y in (300, 324, 326, 350):
+        page.mouse.click(x, y, button="right")
+        edit_line(page, "Category").click()
+        check_fields_around_labels(page, "Back", "Search", "New value")
+        close_menu(page)
+
+
+def test_right_click_on_the_video_opens_the_menu(
+    page: Page,
+    server: Server,
+    videos: dict[str, Path],
+    tracks_file: Path,
+    tmp_path: Path,
+) -> None:
+    file = tmp_path / "labels.csv"
+    # The menu does not need the picture.
+    _ = file.write_text("group,actor,category,start,stop\none,0,chase,200,220\n")
+    _ = open_widget(page, server, video_project(tracks_file, file, videos["mpeg4"]))
+    # JupyterLab opens its menu if the page around the widget receives the event.
+    page.evaluate(
+        """() => {
+          window.others = 0;
+          document.addEventListener("contextmenu", () => (window.others += 1));
+        }"""
+    )
+    page.get_by_label("Show the video").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_role("alert")).to_contain_text("is outside of the video")
+    stage = final_box(page.locator(".stage"), dialog)
+    menu = edit_menu(page)
+
+    def right_click(x: float, y: float) -> None:
+        page.mouse.click(x, y, button="right")
+
+    # The second click is beside the open menu, which covers the page. The menu opens to
+    # the side with more space.
+    for part, edge in ((0.3, "top"), (0.1, "top"), (0.9, "bottom")):
+        x = stage["x"] + part * stage["width"]
+        y = stage["y"] + part * stage["height"]
+        right_click(x, y)
+        expect(edit_line(page, "Category")).to_be_visible()
+        _ = page.wait_for_function(
+            """([menu, edge, x, y]) => {
+              const box = menu.getBoundingClientRect();
+              return Math.hypot(box.left - x, box[edge] - y) < 6;
+            }""",
+            arg=[menu.element_handle(), edge, x, y],
+        )
+        expect(edit_line(page, "Category")).to_have_attribute("data-selected", "")
+        edit_line(page, "Category").click()
+        expect(page.get_by_placeholder("Search")).to_be_focused()
+    assert page.evaluate("window.others") == 0
+    close_menu(page)
+    page.keyboard.press("e")
+    expect(edit_line(page, "Category")).to_be_visible()
+    close_menu(page)
+    # The menu does not open beside the video, or while another list covers the page.
+    right_click(stage["x"] + 5, stage["y"] - 5)
+    page.get_by_label("Speed").click()
+    x, y = stage["x"] + 5, stage["y"] + 5
+    video = page.locator(".stage").element_handle()
+    _ = page.wait_for_function(IS_COVERED, arg=[video, x, y])
+    right_click(x, y)
+    assert page.evaluate("window.others") == 2
+    expect(menu).to_have_count(0)
+
+
+def test_menu_explains_a_refused_value(
+    page: Page, server: Server, tracks_file: Path, tmp_path: Path
+) -> None:
+    file = tmp_path / "labels.csv"
+    # Two rows have the same text. A new one would be the 257th.
+    rows = [f"one,0,chase,{row},{row},text {max(1, row)}" for row in range(257)]
+    _ = file.write_text("\n".join(["group,actor,category,start,stop,note", *rows]))
+    project = plain_project(tracks_file, file)
+    session = open_widget(page, server, project)
+    page.get_by_label("Show the video").first.click()
+    menu = edit_menu(page)
+    page.get_by_label("Edit values").click()
+    edit_line(page, "Note").click()
+    page.get_by_label("New value").fill("another")
+    page.keyboard.press("Enter")
+    expect(menu).to_contain_text("at most 256 different texts")
+    expect(page.get_by_label("New value")).to_have_value("another")
+    page.get_by_label("Back", exact=True).click()
+    expect(edit_line(page, "Note")).to_contain_text("text 1")
+    assert not session.tables["labels"].edited
+
+
+def test_a_late_answer_does_not_close_another_menu(
+    page: Page, server: Server, tracks_file: Path, observations_file: Path
+) -> None:
+    project = plain_project(tracks_file, observations_file)
+    _ = open_widget(page, server, project)
+    page.get_by_label("Show the video").first.click()
+    waiting = hold_next_edit(page)
+    page.get_by_label("Edit values").click()
+    edit_line(page, "Category").click()
+    with page.expect_request(lambda request: request.method == "PATCH"):
+        page.get_by_role("option", name="approach").click()
+    close_menu(page)
+    page.keyboard.press("e")
+    expect(edit_line(page, "Category")).to_contain_text("chase")
+    waiting[0].continue_()
+    expect(edit_line(page, "Category")).to_contain_text("approach")
+    expect(edit_menu(page)).to_have_attribute("data-state", "open")
+
+
+def test_menu_is_missing_without_a_value_to_edit(
+    page: Page, server: Server, tracks_file: Path, observations_file: Path
+) -> None:
+    project = plain_project(
+        tracks_file, observations_file, ["recipient", "category", "score"]
+    )
+    _ = open_widget(page, server, project)
+    page.get_by_label("Show the video").first.click()
+    expect(page.get_by_label("Stop here")).to_be_visible()
+    expect(page.get_by_label("Edit values")).to_have_count(0)
 
 
 def test_start_and_stop_are_set_from_the_shown_frame(
@@ -1646,8 +2003,18 @@ def test_page_without_a_server_reads_files(
         go_to(page, frame)
         assert page.evaluate(READ_CANVASES, LAYOUT) == [frame, frame]
     expect(page.get_by_label("Next frame")).to_have_count(1)
-    for label in ("Start here", "Stop here", "Download"):
+    for label in ("Start here", "Stop here", "Edit values", "Download"):
         expect(page.get_by_label(label)).to_have_count(0)
+    # The key does not open the menu, and the browser handles the right click.
+    page.evaluate(
+        """() => document.addEventListener("contextmenu", (event) => {
+          window.prevented = event.defaultPrevented;
+        })"""
+    )
+    page.keyboard.press("e")
+    page.locator(".stage").click(button="right")
+    assert page.evaluate("window.prevented") is False
+    expect(edit_menu(page)).to_have_count(0)
     assert missing == []
 
 

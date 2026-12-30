@@ -15,10 +15,12 @@
     app: App;
     column: Column;
     row: number;
+    /** The title is above the editor already. */
+    titled?: boolean;
     /** The value is stored, or was not changed. */
     ondone: () => void;
   }
-  let { app, column, row, ondone }: Props = $props();
+  let { app, column, row, titled = false, ondone }: Props = $props();
   const id = $props.id();
   let root = $state.raw<HTMLElement | null>(null);
   let creator = $state<HTMLInputElement | null>(null);
@@ -44,7 +46,8 @@
     // An unchanged text is not stored, because it can have fewer decimal places than the value.
     if (entered === initial) error = null;
     else error = "error" in parsed ? parsed.error : await app.edit(column, row, parsed.value);
-    if (error === null) ondone();
+    // The user can have closed the editor in the meantime, and opened another one.
+    if (error === null && root) ondone();
   }
 
   /** Focus the search or the number. Without a label to choose, focus the field for a new one. */
@@ -113,7 +116,7 @@
       }}
     >
       <Field.Field data-invalid={error !== null}>
-        <Field.Label for={id}>{column.title}</Field.Label>
+        <Field.Label for={id} class={{ "sr-only": titled }}>{column.title}</Field.Label>
         <div class="flex gap-2">
           <NumberField
             {id}

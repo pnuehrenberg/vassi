@@ -35,6 +35,7 @@
   import { groupUnits } from "$lib/table.ts";
   import { formatTime } from "$lib/time.ts";
   import { Viewer } from "$lib/viewer.svelte.ts";
+  import EditMenu from "./EditMenu.svelte";
   import RenderSettings from "./RenderSettings.svelte";
 
   interface Props {
@@ -51,11 +52,16 @@
   let screen = $state.raw<HTMLElement>();
   /** The part of the dialog without the settings. */
   let main = $state.raw<HTMLElement>();
+  let menu = $state<EditMenu>();
   let fullscreen = $state(false);
   let showSettings = $state(false);
   const player = $derived(viewer.player);
   const ready = $derived(player?.ready ?? false);
   const units = $derived(groupUnits(app.data, app.rates));
+  /** The columns in the menu. The start and the stop have buttons. */
+  const editable = $derived(
+    app.shownColumns.filter(({ key, editable }) => editable && key !== "start" && key !== "stop"),
+  );
   /** Place among the rows that pass the filters, in the order of the table. */
   const place = $derived(app.view.rows.indexOf(row));
 
@@ -109,6 +115,7 @@
     else if (event.ctrlKey || event.metaKey || event.altKey) return;
     else if (event.key.toLowerCase() === "i") void setBoundary("start");
     else if (event.key.toLowerCase() === "o") void setBoundary("stop");
+    else if (event.key.toLowerCase() === "e") menu?.show();
     else if (event.key === " " && !target.closest("button")) player?.toggle();
     else return;
     event.preventDefault();
@@ -368,6 +375,19 @@
               >
                 <ArrowRightToLineIcon />
               </IconButton>
+              {#if editable.length > 0}
+                <!-- An open menu must not stay open for another observation. -->
+                {#key row}
+                  <EditMenu
+                    bind:this={menu}
+                    {app}
+                    columns={editable}
+                    {row}
+                    stage={viewer.stage}
+                    onclose={focusVideo}
+                  />
+                {/key}
+              {/if}
             {/if}
             <span class="mx-2 flex-1 tabular-nums">
               {#if player && ready}
