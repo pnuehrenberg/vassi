@@ -376,6 +376,13 @@ def test_errors_in_csv_files_are_explained(
         _ = read_table(file)
 
 
+def test_a_csv_file_in_another_encoding_is_named(tmp_path: Path) -> None:
+    file = tmp_path / "labels.csv"
+    _ = file.write_text(f"{HEADER}\nKäfig,1,2,x,1,2\n", encoding="latin-1")
+    with pytest.raises(ValueError, match=r"labels\.csv is not a text file in UTF-8"):
+        _ = read_table(file)
+
+
 def test_edits_of_a_row_can_be_taken_back(observations_file: Path) -> None:
     observations = load_table(observations_file, None).observations
     before = observations.columns()
@@ -465,8 +472,16 @@ def test_project_file_with_relative_paths_and_single_videos(tmp_path: Path) -> N
 
 def test_project_file_with_names_in_any_language(tmp_path: Path) -> None:
     videos = {"Käfig 雄": [tmp_path / "été.mp4"]}
-    Project(videos=videos).to_file(tmp_path / "project.json")
-    assert Project.from_file(tmp_path / "project.json").videos == videos
+    file = tmp_path / "project.json"
+    Project(videos=videos).to_file(file)
+    assert Project.from_file(file).videos == videos
+    text = file.read_text(encoding="utf-8")
+    # Some editors on Windows write a mark at the start of a file in UTF-8.
+    _ = file.write_text(text, encoding="utf-8-sig")
+    assert Project.from_file(file).videos == videos
+    _ = file.write_text(text, encoding="utf-16")
+    with pytest.raises(ValueError, match=r"project\.json is not a text file in UTF-8"):
+        _ = Project.from_file(file)
 
 
 def test_reopened_project_keeps_edits_of_unchanged_tables(

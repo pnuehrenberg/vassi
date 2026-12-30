@@ -13,6 +13,8 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue
 
 from vassi._files import write_file
 
+from ._files import read_text
+
 VIDEO_SUFFIXES = (".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".mpg", ".mpeg")
 
 
@@ -41,7 +43,7 @@ class Project(BaseModel):
     @staticmethod
     def from_file(path: Path) -> Project:
         """Read a project file. Relative paths start at the folder of this file."""
-        project = Project.model_validate_json(path.read_text(encoding="utf-8"))
+        project = Project.model_validate_json(read_text(path))
         folder = path.resolve().parent
         return Project(
             tracks=project.tracks and folder / project.tracks,

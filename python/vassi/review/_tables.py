@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import re
 from collections.abc import Collection, Mapping, Sequence
+from io import StringIO
 from pathlib import Path
 from typing import Literal, TypedDict
 
@@ -14,6 +15,8 @@ from numpy.typing import NDArray
 from vassi.columnar_store.dtype import CategoricalDType, IntDType
 from vassi.columnar_store.store import Column, ColumnBuffer
 from vassi.tabular_intervals import IntervalTable, QuantizedIntervalTable
+
+from ._files import read_text
 
 Table = IntervalTable | QuantizedIntervalTable
 Values = NDArray[np.int64] | NDArray[np.float64] | Column
@@ -139,8 +142,8 @@ def parse_column(key: str, texts: Sequence[str]) -> Values:
 
 def read_csv(path: Path) -> Table:
     """Read a CSV file with one observation per row."""
-    with path.open(newline="", encoding="utf-8-sig") as file:
-        rows = [row for row in csv.reader(file) if row]
+    lines = StringIO(read_text(path), newline="")
+    rows = [row for row in csv.reader(lines) if row]
     header = rows.pop(0) if rows else []
     check_columns(header)
     if len(set(header)) < len(header):
