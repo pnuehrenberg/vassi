@@ -2,6 +2,7 @@
 /.venv/
 /docs/_build/
 *.so
+*.pyd
 __pycache__/
 .ipynb_checkpoints/
 .pytest_cache/
