@@ -162,7 +162,6 @@ def choose(page: Page, field: str, option: str) -> None:
 def save_table(page: Page, path: Path) -> None:
     """Save the open table to a new file."""
     page.get_by_label("Save the table to a file").click()
-    expect(page.get_by_label("Path")).not_to_have_value("")
     page.get_by_label("Path").fill(str(path.parent))
     page.get_by_label("Path").press("Enter")
     page.get_by_label("File name").fill(path.name)
@@ -173,7 +172,6 @@ def save_table(page: Page, path: Path) -> None:
 def choose_file(page: Page, button: str, file: Path) -> None:
     """Open a file with a button of the dialog with the files."""
     page.get_by_label(button, exact=True).click()
-    expect(page.get_by_label("Path")).not_to_have_value("")
     page.get_by_label("Path").fill(str(file))
     page.get_by_label("Path").press("Enter")
     expect(page.get_by_label("Path")).to_have_count(0)
@@ -1665,7 +1663,6 @@ def test_files_are_chosen_in_the_widget(
     close_menu(page)
     page.get_by_label("Files", exact=True).click()
     page.get_by_role("button", name="Save the project").click()
-    expect(page.get_by_label("Path")).not_to_have_value("")
     page.get_by_label("Path").fill(str(tmp_path))
     page.get_by_label("Path").press("Enter")
     page.get_by_label("File name").fill(observations_file.with_suffix(".json").name)
@@ -1687,6 +1684,61 @@ def test_project_is_opened_on_the_start_page(
     page.get_by_label("Path").press("Enter")
     expect(page.locator("tbody tr")).to_have_count(4)
     expect(page.get_by_role("dialog")).to_have_count(0)
+
+
+def test_a_folder_that_is_read_late_keeps_later_input(
+    page: Page, server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    _ = open_widget(page, server, Project())
+    path = page.get_by_label("Path")
+    search = page.get_by_placeholder("Search in this folder")
+    entries = page.get_by_role("option")
+
+    def type_first(route: Route) -> None:
+        search.fill("inn")
+        path.fill("project.json")
+        route.continue_()
+
+    # The second dialog gets the same input as the first one.
+    for names in (["inner"], ["inner", "inner 2"]):
+        (folder / names[-1]).mkdir()
+        page.keyboard.press("Escape")
+        expect(path).to_have_count(0)
+        _ = page.route("**/api/files?*", type_first, times=1)
+        page.get_by_role("button", name="Open a project").click()
+        expect(entries).to_have_text(names)
+        expect(path).to_have_value("project.json")
+        expect(search).to_have_value("inn")
+
+    def choose_another_first(route: Route) -> None:
+        page.get_by_label("Parent folder").click()
+        expect(entries).to_have_text(["folder"])
+        route.continue_()
+
+    _ = page.route("**/api/files?*inner", choose_another_first, times=1)
+    with page.expect_request_finished(lambda request: request.url.endswith("inner")):
+        entries.first.click()
+    expect(entries).to_have_text(["folder"])
+    expect(path).to_have_value(str(tmp_path))
+
+    later: list[Route] = []
+
+    def hold(route: Route) -> None:
+        later.append(route)
+
+    def choose_another(route: Route) -> None:
+        _ = page.route("**/api/files?*", hold)
+        page.get_by_label("Parent folder").click()
+        route.continue_()
+
+    _ = page.route("**/api/files?*folder", choose_another, times=1)
+    entries.first.click()
+    expect(entries).to_have_text(["inner", "inner 2"])
+    later[0].continue_()
+    expect(path).to_have_value(str(tmp_path.parent))
 
 
 def test_edits_are_not_dropped_without_a_question(
@@ -1711,7 +1763,6 @@ def test_edits_are_not_dropped_without_a_question(
     expect(question).to_have_count(0)
     assert session.tables["labels"].edited
     page.get_by_role("button", name="Open a project").click()
-    expect(page.get_by_label("Path")).not_to_have_value("")
     page.get_by_label("Path").fill(str(empty))
     page.get_by_label("Path").press("Enter")
     # This only works if the question is in front of the other dialogs.
@@ -1743,7 +1794,6 @@ def test_a_second_page_does_not_drop_edits(
     # The second page does not know the new file and the edit.
     second.get_by_label("Files", exact=True).click()
     second.get_by_label("Add a video to one", exact=True).click()
-    expect(second.get_by_label("Path")).not_to_have_value("")
     second.get_by_label("Path").fill(str(videos["mpeg4"]))
     second.get_by_label("Path").press("Enter")
     expect(second.get_by_label("Path")).to_have_count(0)

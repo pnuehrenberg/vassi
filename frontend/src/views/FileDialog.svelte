@@ -36,6 +36,9 @@
   let content = $state<HTMLElement | null>(null);
   let search = $state("");
   let busy = $state(false);
+  let requests = 0;
+  /** Number of the request whose answer the list shows. */
+  let answered = 0;
 
   /** The list belongs to the folder in the path field. */
   const listed = $derived(folder?.path === path);
@@ -50,11 +53,16 @@
   const exists = $derived(entries.some((entry) => !entry.folder && entry.name === name.trim()));
 
   async function show(next: string) {
+    const request = ++requests;
+    const before = { path, search };
     const loaded = await app.attempt(() => app.api.folder(next));
-    if (!loaded) return;
+    if (!loaded || request < answered) return;
+    answered = request;
+    // What the user has typed in the meantime stays.
+    if (path === before.path || listed) path = loaded.result.path;
+    if (search === before.search) search = "";
     folder = loaded.result;
-    path = app.folder = loaded.result.path;
-    search = "";
+    app.folder = folder.path;
   }
 
   async function choose(chosen: string) {
@@ -67,7 +75,9 @@
     if (!open) return;
     untrack(() => {
       name = saveAs ?? "";
-      void show(app.folder);
+      path = app.folder;
+      search = "";
+      void show(path);
     });
   });
 </script>
