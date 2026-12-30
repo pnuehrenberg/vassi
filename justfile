@@ -31,7 +31,7 @@ lint:
     uv run ruff check
     uv run basedpyright
 
-# Run all tests
+# Run the tests in Rust and in Python. `just review` and `rules/python.md` have the others.
 test: test-rust test-python
 
 # Run the Rust tests, which load the library of the Python interpreter

@@ -42,7 +42,7 @@ def contribution(rank: int) -> int:
 
 def main() -> None:
     result_path = Path(sys.argv[1])
-    env = Environment()
+    env = Environment(require_mpi=True)
 
     value = contribution(env.rank)
     gathered = env.gather(value)

@@ -73,6 +73,10 @@ files. Commit these changes too.
 5. Commit one change at a time. The message is a plain English sentence in the present
    tense, without a prefix such as `fix:`. Example: "Declare scipy as a dependency".
 
+GitHub runs the tests of `just test` on Linux, macOS and Windows for each pull request and for
+`main` (`.github/workflows/tests.yml`). On Linux, it also runs `just lint`, `just review` and
+the tests with MPI.
+
 To release a version, set it in `pyproject.toml` and `Cargo.toml`, run `just ci`, commit the
 two lock files too, and push. Then publish a release on GitHub with the tag `v<version>`.
 `.github/workflows/publish.yml` builds the source package. The owner tests the package from

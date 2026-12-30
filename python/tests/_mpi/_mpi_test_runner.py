@@ -59,7 +59,7 @@ def main() -> None:
 
     # One Environment for the whole runner. A second one would call Get_size and
     # Get_rank again.
-    env = Environment()
+    env = Environment(require_mpi=True)
 
     if bool(config.get("force_rank1_failure")) and env.rank == 1:
         raise RuntimeError("forced failure on rank 1 for excepthook test")

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 from typing import Final
@@ -21,13 +20,7 @@ needs_mpi: Final = pytest.mark.skipif(
 def launch(
     runner: str, *arguments: object, ranks: int, timeout_seconds: float = 120.0
 ) -> int:
-    """Run a module of this package on several ranks and return the exit code.
-
-    The test is skipped if mpi4py or ``mpiexec`` is missing.
-    """
-    _ = pytest.importorskip("mpi4py")
-    if shutil.which("mpiexec") is None:
-        pytest.skip("mpiexec not on PATH")
+    """Run a module of this package on several ranks and return the exit code."""
     env = os.environ.copy()
     env["PYTHONPATH"] = str(PYTHON) + os.pathsep + env.get("PYTHONPATH", "")
     module = f"tests._mpi.{runner}"

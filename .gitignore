@@ -1,4 +1,5 @@
 /target/
+/dist/
 /.venv/
 /docs/_build/
 *.so

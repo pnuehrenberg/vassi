@@ -36,9 +36,13 @@ pytestmark = pytest.mark.skipif(
     reason="VASSI_RUN_BROWSER_TESTS=1 runs the tests in Google Chrome",
 )
 
+# The computers of GitHub do not have a graphics card. Chrome is too slow there to draw
+# most frames of a video at its normal speed.
+WITHOUT_GPU = os.environ.get("GITHUB_ACTIONS") == "true"
 # Without these flags, Chrome draws without the graphics card if it does not have a
 # window.
 GPU = ["--use-angle=gl-egl", "--ignore-gpu-blocklist", "--enable-gpu"]
+FLAGS = [] if WITHOUT_GPU else GPU
 ACTOR_COLOR = "#FF0000"
 # Positions in the canvas, for the numbers that `conftest.py` puts into the videos and
 # the tracks.
@@ -98,7 +102,7 @@ def server() -> Server:
 @pytest.fixture(scope="module")
 def browser() -> Iterator[Browser]:
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel="chrome", args=GPU)
+        browser = playwright.chromium.launch(channel="chrome", args=FLAGS)
         yield browser
         browser.close()
 
@@ -257,6 +261,8 @@ def test_video_and_overlay_show_the_same_frame(
     last = last_frame(page)
     assert last >= 55
 
+    if WITHOUT_GPU:
+        choose(page, "Speed", "0.25\u00d7")
     # Every frame that the page draws during playback.
     frames: list[tuple[int, int]] = page.evaluate(RECORD_PLAYBACK, LAYOUT)
     assert [video for video, _ in frames] == [overlay for _, overlay in frames]
@@ -709,8 +715,9 @@ def test_picture_contains_the_pair_and_its_labels(
     page.get_by_label("Show the video").first.click()
     expect(frame_label(page)).to_have_text("Frame 0")
     # The first two individuals from frame 0 to 69, with the margin of 100 pixels.
-    _, ratio = page.evaluate(READ_STAGE)
-    assert ratio == pytest.approx(386 / 220, rel=0.01)
+    _ = page.wait_for_function(
+        f"(ratio) => Math.abs(({READ_STAGE})()[1] / ratio - 1) < 0.01", arg=386 / 220
+    )
     # The observation from 60 to 80 belongs to another pair.
     labels = []
     for frame in (10, 30, 50, 65):
@@ -1178,7 +1185,10 @@ def test_click_beside_a_menu_only_closes_it(
         box = target.bounding_box()
         assert box is not None
         page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-        assert not target.evaluate(is_hovered)
+        # The page blocks the pointer shortly after a menu opens.
+        _ = page.wait_for_function(
+            "(element) => !element.matches(':hover')", arg=target.element_handle()
+        )
         page.mouse.down()
         page.mouse.up()
         expect(menus).to_have_count(remaining)

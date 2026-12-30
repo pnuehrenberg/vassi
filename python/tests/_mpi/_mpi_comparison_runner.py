@@ -35,7 +35,7 @@ def main() -> None:
         storage_path=sys.argv[4] if len(sys.argv) > 4 else None,
         sampling_function_factory=FoldRecordingSampler(folder),
     )
-    env = Environment()
+    env = Environment(require_mpi=True)
     of_ranks = env.gather(tables_as_csv(comparison))
     if env.is_root:
         _ = result_path.write_text(json.dumps(of_ranks))

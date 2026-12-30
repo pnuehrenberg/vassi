@@ -1,9 +1,7 @@
 """Opt-in MPI integration test for the optimization search.
 
-Gated by:
-  - ``mpi4py`` importable
-  - ``mpiexec`` on PATH
-  - ``VASSI_RUN_MPI_TESTS=1`` env var
+The environment variable ``VASSI_RUN_MPI_TESTS=1`` requests these tests. They fail
+without mpi4py or ``mpiexec``.
 
 Spawns a child ``mpiexec -n 2 python -m tests._mpi._mpi_test_runner`` and inspects
 the runner's JSON output. Nine cases:

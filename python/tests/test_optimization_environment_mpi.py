@@ -1,9 +1,7 @@
 """Opt-in MPI integration test for the Environment collectives.
 
-Gated by:
-  - ``mpi4py`` importable
-  - ``mpiexec`` on PATH
-  - ``VASSI_RUN_MPI_TESTS=1`` env var
+The environment variable ``VASSI_RUN_MPI_TESTS=1`` requests these tests. They fail
+without mpi4py or ``mpiexec``.
 
 Spawns a child ``mpiexec -n 3 python -m tests._mpi._mpi_collectives_runner`` and
 inspects the runner's JSON output. Three cases:
@@ -18,9 +16,7 @@ against a rotation as well as against a reversal, where a two-element
 list rules out only the reversal.
 
 The single-rank and no-mpi4py halves of the same contract are unit
-tests in ``test_optimization_distributed.py``. The gate here matches
-``test_optimization_search_mpi.py``'s, so a machine with no MPI runtime
-runs neither.
+tests in ``test_optimization_distributed.py``.
 """
 
 from __future__ import annotations
