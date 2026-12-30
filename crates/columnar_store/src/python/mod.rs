@@ -3,6 +3,7 @@ pub mod column;
 pub mod column_buffer;
 pub mod convert;
 mod error;
+mod files;
 pub mod row;
 pub mod schema;
 pub mod store;
@@ -21,7 +22,7 @@ use store::PyDataStore;
 use types::{PyCategoricalDType, PyDType, PyFloatDType, PyIntDType};
 
 //  @pyi-doc:__module__:python/vassi/columnar_store/__init__.pyi
-/// Add the Python classes of this crate to `m`.
+/// Add the Python classes and functions of this crate to `m`.
 pub fn register_classes(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyDType>()?;
     m.add_class::<PyFloatDType>()?;
@@ -34,6 +35,7 @@ pub fn register_classes(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyCollectionView>()?;
     m.add_class::<PyCollectionViewIter>()?;
     m.add_class::<PyRow>()?;
+    m.add_function(wrap_pyfunction!(files::write_text, m)?)?;
     m.add("DTypeError", m.py().get_type::<DTypeError>())?;
     Ok(())
 }

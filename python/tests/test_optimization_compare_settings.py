@@ -320,20 +320,14 @@ def test_the_runs_before_an_exception_are_kept(tmp_path: Path, n_jobs: int) -> N
     assert_same_tables(compare(), compare_weights())
 
 
-def test_a_call_that_is_stopped_while_it_writes_can_be_repeated(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    write_text = Path.write_text
-
-    def write_half(path: Path, text: str, encoding: str) -> int:
-        _ = write_text(path, text[: len(text) // 2], encoding)
-        raise KeyboardInterrupt
-
+def test_a_call_that_was_killed_while_it_wrote_can_be_repeated(tmp_path: Path) -> None:
     compare = partial(compare_weights, storage_path=tmp_path)
-    with monkeypatch.context() as patched, pytest.raises(KeyboardInterrupt):
-        patched.setattr(Path, "write_text", write_half)
-        _ = compare()
-    assert list(tmp_path.iterdir()) == []
+    _ = compare()
+    for file in list(tmp_path.iterdir()):
+        text = file.read_text(encoding="utf-8")
+        unfinished = file.with_name(f".{file.name}.a1b2c3.tmp")
+        _ = unfinished.write_text(text[: len(text) // 2], encoding="utf-8")
+        file.unlink()
     assert_same_tables(compare(), compare_weights())
 
 

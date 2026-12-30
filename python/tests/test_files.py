@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 
 import pytest
 
+from tests._links import require_links
 from vassi._files import write_file
 
 
@@ -24,47 +29,42 @@ def test_a_text_is_stored_as_utf_8(tmp_path: Path) -> None:
     assert path.read_bytes() == b"K\xc3\xa4fig \xe9\x9b\x84"
 
 
-def test_an_error_leaves_the_old_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = tmp_path / "project.json"
-    _ = path.write_text("old")
+def _write_while_a_thread_reads(pipe: Path) -> None:
+    with ThreadPoolExecutor(1) as pool:
+        content = pool.submit(pipe.read_bytes)
+        write_file(pipe, "a" * 1_000_000)
+        assert len(content.result()) == 1_000_000
 
-    def write_half(file: Path, text: str, encoding: str) -> None:
-        _ = file.write_bytes(text[:2].encode(encoding))
-        raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(Path, "write_text", write_half)
-    with pytest.raises(OSError, match="No space"):
-        write_file(path, "new")
-    assert [file.name for file in tmp_path.iterdir()] == ["project.json"]
-    assert path.read_text() == "old"
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows does not have pipes in a folder"
+)
+def test_another_thread_runs_while_a_text_is_written(tmp_path: Path) -> None:
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    # The text does not fit into the pipe. The process ends only if the thread can read.
+    process = get_context("spawn").Process(
+        target=_write_while_a_thread_reads, args=(pipe,)
+    )
+    process.start()
+    process.join(60)
+    process.kill()
+    process.join()
+    assert process.exitcode == 0
 
 
 def test_a_file_without_write_access_is_not_replaced(tmp_path: Path) -> None:
     path = tmp_path / "project.json"
     _ = path.write_text("old")
     path.chmod(0o400)
-    with pytest.raises(PermissionError, match=r"project\.json"):
+    with pytest.raises(OSError, match=r"cannot write .*project\.json"):
         write_file(path, "new")
     assert path.read_text() == "old"
-
-
-def test_some_drives_do_not_have_permissions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = tmp_path / "project.json"
-    _ = path.write_text("old")
-
-    def refuse(*_: object) -> None:
-        raise PermissionError(1, "Operation not permitted")
-
-    monkeypatch.setattr("vassi._files.copymode", refuse)
-    write_file(path, "new")
-    assert path.read_text() == "new"
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_a_link_leads_to_the_new_file(tmp_path: Path) -> None:
+    require_links(tmp_path)
     path, link = tmp_path / "project.json", tmp_path / "link.json"
     _ = path.write_text("old")
     link.symlink_to(path)
