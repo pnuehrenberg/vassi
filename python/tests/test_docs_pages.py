@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import runpy
+from os.path import splitdrive
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit
@@ -207,7 +208,9 @@ def _warnings(site: Site) -> dict[str, set[str]]:
             text,
         )
         if cause not in _DESCRIBED_TWICE:
-            found.setdefault(Path(place.split(":")[0]).name, set()).add(cause)
+            # The path can start with the letter of a drive and a colon.
+            path = splitdrive(place)[1].split(":")[0]
+            found.setdefault(Path(path).name, set()).add(cause)
     return found
 
 
