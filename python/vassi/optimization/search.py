@@ -1041,6 +1041,8 @@ def run_optuna_hyperparameter_search(
         RuntimeError: If ``storage_path`` is still missing or empty on another
             rank 30 seconds after the root rank wrote it. The file system is
             then probably not shared between the ranks.
+        ImportError: If mpi4py is installed but cannot load its MPI library, as for
+            :class:`~vassi.optimization.Environment`.
 
     Example:
         >>> from sklearn.dummy import DummyClassifier

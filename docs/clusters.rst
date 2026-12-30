@@ -87,7 +87,7 @@ login node:
 
 The name of the module can be different. ``module avail mpi`` lists the modules. Add the
 line with ``module load`` to ``env.sh``. Without the module, ``import mpi4py.MPI`` raises
-``RuntimeError: cannot load MPI library``.
+``RuntimeError: cannot load MPI library``, or an ``ImportError`` that names the library.
 
 Save these lines as ``check_mpi.py``. They print the index of each process, the number of
 processes, and the number of processors that the process can use:

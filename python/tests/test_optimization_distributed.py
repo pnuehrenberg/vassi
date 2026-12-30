@@ -13,6 +13,7 @@ from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import suppress
+from copy import copy
 from itertools import pairwise
 from pathlib import Path
 from types import ModuleType
@@ -335,21 +336,30 @@ def test_environment_requires_mpi_raises_without_mpi4py(
         _ = Environment(require_mpi=True)
 
 
+@pytest.mark.parametrize("require_mpi", [False, True])
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("cannot load MPI library"),
+        ImportError("libmpi.so.40: cannot open shared object file"),
+        ModuleNotFoundError("No module named 'mpi4py.libs'", name="mpi4py.libs"),
+    ],
+)
 def test_environment_without_an_mpi_library_names_the_solutions(
-    monkeypatch: pytest.MonkeyPatch,
+    error: Exception, require_mpi: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """mpi4py raises this error at the import of ``mpi4py.MPI``."""
+    """mpi4py raises such an error at the import of ``mpi4py.MPI``."""
 
     class WithoutLibrary(ModuleType):
         @override
         def __getattr__(self, name: str) -> object:
             if name == "MPI":
-                raise RuntimeError("cannot load MPI library")
+                raise copy(error)
             raise AttributeError(name)
 
     monkeypatch.setitem(sys.modules, "mpi4py", WithoutLibrary("mpi4py"))
-    with pytest.raises(RuntimeError, match="cannot load MPI library") as raised:
-        _ = Environment()
+    with pytest.raises(type(error), match=re.escape(str(error))) as raised:
+        _ = Environment(require_mpi=require_mpi)
     (note,) = raised.value.__notes__
     assert "module load" in note
     assert "pip uninstall mpi4py" in note

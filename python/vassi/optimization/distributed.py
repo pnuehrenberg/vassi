@@ -362,10 +362,12 @@ class Environment:
                 in that case.
 
         Raises:
-            RuntimeError: If ``require_mpi`` is ``True`` and mpi4py cannot be
-                imported. Also if mpi4py is installed but does not find an MPI
-                library, for example because its module is not loaded. If you do
-                not use MPI, uninstall mpi4py.
+            RuntimeError: If ``require_mpi`` is ``True`` and mpi4py is not
+                installed.
+            ImportError: If mpi4py is installed but cannot load its MPI library,
+                for example because the module of the library is not loaded. Some
+                installations of mpi4py raise :exc:`RuntimeError` in this case.
+                If you do not use MPI, uninstall mpi4py.
         """
         self._comm: Intracomm | None = None
         self._size: int = 1
@@ -377,12 +379,13 @@ class Environment:
             self._comm = comm
             self._size = int(comm.Get_size())
             self._rank = int(comm.Get_rank())
-        except ImportError as error:
-            if require_mpi:
-                msg = f"Environment(require_mpi=True) cannot import mpi4py: {error}"
-                raise RuntimeError(msg) from error
-            return
-        except RuntimeError as error:
+        except (ImportError, RuntimeError) as error:
+            if isinstance(error, ModuleNotFoundError) and error.name == "mpi4py":
+                if require_mpi:
+                    msg = f"Environment(require_mpi=True) cannot import mpi4py: {error}"
+                    raise RuntimeError(msg) from error
+                return
+            # Every rank of a job can get here, and none of them is the only one.
             note = (
                 "mpi4py is installed, but MPI does not start. On a cluster, load the "
                 "module with the MPI library, for example with `module load openmpi`. "

@@ -831,6 +831,8 @@ def compare_settings(
         FileNotFoundError: If ``storage_path`` is an empty string, or its parent
             folder does not exist.
         FileExistsError: If ``storage_path`` is a file.
+        ImportError: If mpi4py is installed but cannot load its MPI library, as for
+            :class:`~vassi.optimization.Environment`.
 
     Example:
         >>> from dataclasses import replace
