@@ -146,6 +146,19 @@ def _copy_to_clipboard(text: str) -> None:
     clipboard_set(text)
 
 
+def _print(text: str) -> None:
+    """Print the text to the stream of the caller, whose encoding does not change."""
+    try:
+        print(text)
+    except UnicodeEncodeError as error:
+        note = (
+            "The encoding of the standard output lacks characters of this text. Pass "
+            "the path of a file as output, or start Python with the option -X utf8."
+        )
+        error.add_note(note)
+        raise
+
+
 def document(
     *targets: object | str,
     index: bool = False,
@@ -213,6 +226,9 @@ def document(
             reference.
         ValueError: If ``output`` is an empty string.
         TypeError: If ``output`` is neither a bool nor a path.
+        UnicodeEncodeError: If the text is printed and the encoding of the standard
+            output lacks some of its characters. On Windows, this can happen if the
+            output of a script goes to a file.
 
     Example:
         >>> from vassi import document
@@ -229,7 +245,7 @@ def document(
     else:
         text = _render_targets(targets, index=index, recurse=recurse)
     if output is True:
-        print(text)
+        _print(text)
     elif output is not False:
         msg = f"output must be True, False or the path of a file, got {output!r}"
         if output == "":
@@ -249,7 +265,7 @@ def document(
                     + "stdout instead:",
                     file=sys.stderr,
                 )
-                print(text)
+                _print(text)
             else:
                 print(f"clipboard unavailable ({err})", file=sys.stderr)
     return text

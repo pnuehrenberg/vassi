@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import io
 import re
+import sys
 from contextlib import redirect_stdout
 from importlib.util import find_spec
 from pathlib import Path
@@ -59,6 +60,23 @@ def test_output_true_writes_stdout() -> None:
     with redirect_stdout(buf):
         returned = document("feature_config", output=True)
     assert buf.getvalue().strip() == returned.strip()
+
+
+def test_an_output_without_the_lines_of_a_table_names_the_solutions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    content = io.BytesIO()
+    # `newline` keeps the line ends on Windows.
+    stream = io.TextIOWrapper(content, encoding="cp1252", newline="")
+    monkeypatch.setattr(sys, "stdout", stream)
+    with pytest.raises(UnicodeEncodeError) as raised:
+        _ = document("vassi.tabular_intervals.IntervalTable.clip", output=True)
+    (note,) = raised.value.__notes__
+    assert "output" in note
+    assert "-X utf8" in note
+    # The encoding of the stream does not change.
+    print("ü", flush=True)
+    assert content.getvalue() == b"\xfc\n"
 
 
 def test_clipboard_true_calls_binding(monkeypatch: pytest.MonkeyPatch) -> None:

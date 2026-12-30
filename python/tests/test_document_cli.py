@@ -48,6 +48,26 @@ def test_cli_prints_the_lines_of_a_table_into_a_pipe() -> None:
     assert "═" in process.stdout.decode("utf-8")
 
 
+@pytest.mark.parametrize("options", [[], ["--clipboard"]])
+def test_cli_names_its_options_if_the_output_lacks_characters(
+    options: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import vassi.core as core
+
+    # On Windows, the command sets the encoding of its output to UTF-8.
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(core, "clipboard_available", lambda: False)
+    content = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(content, encoding="cp1252"))
+    target = "vassi.tabular_intervals.IntervalTable.clip"
+    assert main(["document", target, *options]) == 2
+    error = capsys.readouterr().err
+    assert "--output FILE" in error
+    assert "PYTHONUTF8=1" in error
+
+
 def test_cli_output_redirects_to_file(tmp_path: Path) -> None:
     target = tmp_path / "bundle.txt"
     rc = main(["document", "feature_config", "--output", str(target)])

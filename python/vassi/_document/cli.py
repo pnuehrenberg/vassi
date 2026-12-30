@@ -134,14 +134,7 @@ def _suggestions(message: str) -> list[str]:
 
 
 def _run_document(args: argparse.Namespace) -> int:
-    # The text is printed only without --output and --clipboard.
-    output: bool | str
-    if args.output is not None:
-        output = args.output
-    elif args.clipboard:
-        output = False
-    else:
-        output = True
+    output: bool | str = False if args.output is None else args.output
     try:
         text = document(
             *args.targets, index=args.index, recurse=args.recurse, output=output
@@ -151,6 +144,17 @@ def _run_document(args: argparse.Namespace) -> int:
         for path in _suggestions(str(err)):
             print(f"  did you mean: {path}", file=sys.stderr)
         return 2
-    if args.clipboard:
-        _to_clipboard(text)
+    try:
+        if args.clipboard:
+            _to_clipboard(text)
+        elif args.output is None:
+            print(text)
+    except UnicodeEncodeError:
+        print(
+            "vassi document: the encoding of the output lacks characters of this text. "
+            + "Write the text to a file with --output FILE, or set the environment "
+            + "variable PYTHONUTF8=1.",
+            file=sys.stderr,
+        )
+        return 2
     return 0
