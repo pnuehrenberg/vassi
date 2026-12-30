@@ -362,8 +362,9 @@ def _completed_trials(study: optuna.Study) -> int:
 def _make_storage(path: Path, lock: LockKind) -> JournalStorage:
     """Open the journal at ``path`` with the given kind of lock.
 
-    The symlink lock is the default of Optuna. It works on all versions of NFS. The
-    open lock creates a file with ``O_EXCL``, which needs version 3 or later.
+    The symlink lock is the default of Optuna. It works on all versions of NFS, but not
+    on drives without symbolic links. The open lock creates a file with ``O_EXCL``,
+    which needs version 3 or later of NFS.
     """
     # Optuna accepts only a string, to which it appends ``.lock``. The symbolic link
     # leads to this path. A relative one would start at the folder of the link.
@@ -932,9 +933,10 @@ def run_optuna_hyperparameter_search(
             creates a symbolic link, which works on every network drive with
             NFS. If a process crashes, computers or containers that see the
             journal at another path cannot remove its link and wait without end.
-            ``"open"`` creates a file, which needs version 3 or later of NFS. The
-            default is ``"open"`` on Windows, where most users cannot create
-            symbolic links, and ``"symlink"`` on other systems.
+            ``"open"`` creates a file, which needs version 3 or later of NFS. Pass
+            ``"open"`` for a journal on a drive without symbolic links, for example
+            with exFAT. The default is ``"open"`` on Windows, where most users
+            cannot create symbolic links, and ``"symlink"`` on other systems.
         resume: Whether to continue the study in an existing journal at
             ``storage_path``. Defaults to ``True``. With ``False``, the root rank
             deletes the journal, with every study in it, and its ``.lock`` file. The
@@ -1320,14 +1322,14 @@ def load_study(
 
     Example:
         >>> import optuna
-        >>> from pathlib import Path
         >>> from tempfile import TemporaryDirectory
         >>> from optuna.storages import JournalStorage
-        >>> from optuna.storages.journal import JournalFileBackend
+        >>> from optuna.storages.journal import JournalFileBackend, JournalFileOpenLock
         >>> from vassi.optimization import load_study
         >>> with TemporaryDirectory() as directory:
-        ...     path = Path(directory) / "study.log"
-        ...     storage = JournalStorage(JournalFileBackend(str(path)))
+        ...     path = f"{directory}/study.log"
+        ...     lock = JournalFileOpenLock(path)
+        ...     storage = JournalStorage(JournalFileBackend(path, lock_obj=lock))
         ...     study = optuna.create_study(storage=storage)
         ...     study.optimize(lambda trial: trial.suggest_float("x", 0, 1), n_trials=3)
         ...     len(load_study(path).trials)
