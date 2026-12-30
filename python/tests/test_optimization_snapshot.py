@@ -219,12 +219,19 @@ def test_a_source_outside_a_repository_records_the_git_failure(
     assert metadata["git_commit_source"] == "git_failed"
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows does not start a script as git"
+)
 def test_a_git_that_prints_nothing_is_told_from_one_that_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A ``git`` exiting zero with no commit records an outcome of its own."""
-    without_output = subprocess.CompletedProcess(["git"], 0, stdout="", stderr="")
-    monkeypatch.setattr(subprocess, "run", lambda *_, **__: without_output)
+    shim_directory = tmp_path / "shim"
+    shim_directory.mkdir()
+    shim = shim_directory / "git"
+    _ = shim.write_text("#!/bin/sh\nexit 0\n")
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", str(shim_directory))
     metadata = snapshot_search_space(IntParams, tmp_path)
     assert metadata["git_commit"] is None
     assert metadata["git_commit_source"] == "empty_output"
