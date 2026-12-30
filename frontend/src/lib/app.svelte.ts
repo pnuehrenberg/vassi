@@ -68,6 +68,10 @@ export class App {
     return group.values.map((value) => known.get(value)!);
   });
   readonly columns = $derived(buildColumns(this.data, this.settings.table.timeUnit, this.rates));
+  /** The columns that the table shows. */
+  readonly shownColumns = $derived(
+    this.columns.filter(({ key }) => !this.settings.table.hiddenColumns.includes(key)),
+  );
   readonly categories = $derived(this.data.find(({ key }) => key === "category")?.categories ?? []);
   readonly rows = $derived(Array.from(this.data[0]?.values ?? [], (_, row) => row));
 

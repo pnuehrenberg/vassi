@@ -1215,6 +1215,39 @@ IS_COVERED = """
 """
 
 
+def hold_closing_menus(page: Page) -> None:
+    """Stop the animation at the end of a menu, in which a user can open it again."""
+    page.evaluate(
+        """() => {
+          const style = document.createElement("style");
+          style.textContent =
+            "[data-slot=popover-content][data-state=closed]" +
+            "{ animation-play-state: paused !important }";
+          document.querySelector("vassi-review").shadowRoot.append(style);
+        }"""
+    )
+
+
+def test_a_discarded_text_does_not_return(
+    page: Page, server: Server, tracks_file: Path, observations_file: Path
+) -> None:
+    project = Project(tracks=tracks_file, observations={"labels": observations_file})
+    _ = open_widget(page, server, project)
+    menu = page.locator("[data-slot=popover-content]")
+    score = page.get_by_role("spinbutton", name="Score")
+    created = page.get_by_label("New value")
+    for title, field, initial in (("Score", score, "0.5"), ("Category", created, "")):
+        page.get_by_label(f"Edit {title}").first.click()
+        hold_closing_menus(page)
+        field.fill("0.123")
+        field.press("Escape")
+        expect(menu).to_have_attribute("data-state", "closed")
+        page.keyboard.press("Enter")
+        expect(field).to_have_value(initial)
+        expect(menu.locator("input").first).to_be_focused()
+        _ = page.reload()
+
+
 def test_click_beside_a_menu_only_closes_it(
     page: Page,
     server: Server,

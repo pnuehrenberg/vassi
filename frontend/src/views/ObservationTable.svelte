@@ -14,7 +14,6 @@
   import { Button } from "$lib/components/ui/button";
   import * as Kbd from "$lib/components/ui/kbd";
   import * as Table from "$lib/components/ui/table";
-  import type { Id } from "$lib/api.ts";
   import type { App } from "$lib/app.svelte.ts";
   import { INDEX, isQuantity } from "$lib/table.ts";
   import { ROW_HEIGHT } from "$lib/tableview.svelte.ts";
@@ -54,18 +53,11 @@
 
   const settings = $derived(app.settings.table);
   const view = $derived(app.view);
-  const columns = $derived(app.columns.filter(({ key }) => !settings.hiddenColumns.includes(key)));
+  const columns = $derived(app.shownColumns);
 
   const deletable = $derived(settings.allowDeleting || app.deleted.size > 0);
   async function setDeleted(row: number, deleted: boolean) {
     app.error = await app.setDeleted(row, deleted);
-  }
-
-  /** The other individuals of the group, or `undefined` if they are not known. */
-  function recipients(row: number): Id[] | undefined {
-    const individuals = app.group(app.value("group", row) ?? "")?.individuals ?? [];
-    const others = individuals.filter((id) => `${id}` !== `${app.value("actor", row)}`);
-    return others.length > 0 ? others : undefined;
   }
 </script>
 
@@ -124,13 +116,7 @@
               app.deleted.has(row) && "text-muted-foreground **:line-through line-through",
             ]}
           >
-            <Cell
-              {column}
-              {row}
-              choices={column.key === "recipient" ? recipients(row) : undefined}
-              onedit={(value) => app.edit(column, row, value)}
-              onremove={(label) => app.removeLabel(column, label)}
-            />
+            <Cell {app} {column} {row} />
           </Table.Cell>
         {/each}
         <!-- As wide as all buttons. The columns keep their place after the first edit. -->
