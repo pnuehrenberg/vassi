@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -213,6 +215,21 @@ def test_a_journal_and_its_lock_have_the_names_that_optuna_gives_them(
     study.set_user_attr("key", "value")
     lock_file = f"{name}.lock".removeprefix("./")
     assert during_a_write == [sorted([*before, lock_file])]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="other systems allow the links")
+def test_a_user_who_cannot_create_symbolic_links_can_write_a_journal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "study.log"
+    _write_journal(path, "study")
+
+    def refuse(*_: object, **_kwargs: object) -> None:
+        raise OSError(errno.EINVAL, "A required privilege is not held by the client")
+
+    monkeypatch.setattr(os, "symlink", refuse)
+    load_study(path).set_user_attr("key", "value")
+    assert load_study(path).user_attrs == {"key": "value"}
 
 
 def test_a_search_from_zero_deletes_the_journal_and_a_lock_that_was_left(

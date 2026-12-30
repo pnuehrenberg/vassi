@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import gc
 import json
+import sys
 import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -151,7 +152,10 @@ from vassi.optimization.scoring import ScoringFn
 from vassi.optimization.snapshot import snapshot_search_space
 
 LockKind = Literal["symlink", "open"]
-"""How the journal is locked, with a symbolic link or with ``fcntl``."""
+"""How the journal is locked, with a symbolic link or with a new file."""
+
+DEFAULT_LOCK: Final[LockKind] = "open" if sys.platform == "win32" else "symlink"
+"""On Windows, most users are not allowed to create symbolic links."""
 
 
 @final
@@ -358,9 +362,8 @@ def _completed_trials(study: optuna.Study) -> int:
 def _make_storage(path: Path, lock: LockKind) -> JournalStorage:
     """Open the journal at ``path`` with the given kind of lock.
 
-    The symlink lock is the default of Optuna. It works on file systems where
-    ``fcntl`` locking is unreliable, for example NFS. The open lock uses
-    ``fcntl`` and needs a file system that is known to support it.
+    The symlink lock is the default of Optuna. It works on all versions of NFS. The
+    open lock creates a file with ``O_EXCL``, which needs version 3 or later.
     """
     # Optuna accepts only a string, to which it appends ``.lock``.
     journal = str(path)
@@ -748,7 +751,7 @@ def run_optuna_hyperparameter_search(
     threads_per_worker: int | None = None,
     storage_path: Path | str | None = None,
     study_name: str | None = None,
-    lock: LockKind = "symlink",
+    lock: LockKind = DEFAULT_LOCK,
     resume: bool = True,
     capture_search_space: bool = True,
     metrics_collector: MetricsCollector
@@ -924,10 +927,11 @@ def run_optuna_hyperparameter_search(
             journal does not exist or is empty, the new study gets a generated
             name. This is also the case without a ``storage_path`` and with
             ``resume=False``.
-        lock: How a process locks the journal while it writes. ``"symlink"``,
-            the default, works on file systems where ``fcntl`` locking is
-            unreliable, for example NFS. ``"open"`` uses ``fcntl`` and needs a
-            file system that is known to support it.
+        lock: How a process locks the journal while it writes. ``"symlink"``
+            creates a symbolic link, which works on every network drive with
+            NFS. ``"open"`` creates a file, which needs version 3 or later of
+            NFS. The default is ``"open"`` on Windows, where most users cannot
+            create symbolic links, and ``"symlink"`` on other systems.
         resume: Whether to continue the study in an existing journal at
             ``storage_path``. Defaults to ``True``. With ``False``, the root rank
             deletes the journal, with every study in it, and its ``.lock`` file. The
@@ -1216,7 +1220,7 @@ def load_study(
     storage_path: Path | str,
     study_name: str | None = None,
     *,
-    lock: LockKind = "symlink",
+    lock: LockKind = DEFAULT_LOCK,
 ) -> optuna.Study:
     """Open the study that a search has stored in a journal.
 
@@ -1295,10 +1299,9 @@ def load_study(
             the only study in the journal. If the journal contains several, a
             name is required, and the error message lists all of them.
         lock: How a process locks the journal while it writes. Pass the value
-            that the search used. ``"symlink"``, the default, works on file
-            systems where ``fcntl`` locking is unreliable, for example NFS.
-            ``"open"`` uses ``fcntl`` and needs a file system that is known to
-            support it.
+            that the search used. The default is ``"open"`` on Windows and
+            ``"symlink"`` on other systems, as for
+            :func:`~vassi.optimization.run_optuna_hyperparameter_search`.
 
     Returns:
         The study, connected to the journal. Changes to it, for example with
