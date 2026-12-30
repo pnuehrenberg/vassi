@@ -555,7 +555,8 @@ def test_column_with_too_many_texts_is_named(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(
-    sys.platform == "win32", reason="Windows does not have folders without write access"
+    sys.platform == "win32",
+    reason="chmod does not protect the files in a folder on Windows",
 )
 def test_failed_save_keeps_the_file(observations_file: Path) -> None:
     session = Session(Project(observations={"labels": observations_file}), None, {})
@@ -570,6 +571,24 @@ def test_failed_save_keeps_the_file(observations_file: Path) -> None:
     assert observations_file.read_text() == OBSERVATIONS
     assert [file.name for file in folder.glob("*labels.csv*")] == ["labels.csv"]
     assert session.tables["labels"].edited
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="other systems replace an open file"
+)
+def test_a_file_that_python_has_open_is_not_replaced(observations_file: Path) -> None:
+    session = Session(Project(observations={"labels": observations_file}), None, {})
+    edit(session)
+    with observations_file.open() as reader:
+        with pytest.raises(OSError, match=r"cannot write .*labels\.csv"):
+            session.save_table("labels", observations_file)
+        assert reader.read() == OBSERVATIONS
+    folder = observations_file.parent
+    assert [file.name for file in folder.glob("*labels.csv*")] == ["labels.csv"]
+    assert session.tables["labels"].edited
+    # The next attempt succeeds.
+    session.save_table("labels", observations_file)
+    assert not session.tables["labels"].edited
 
 
 def test_older_backups_stay_until_they_are_offered(observations_file: Path) -> None:
