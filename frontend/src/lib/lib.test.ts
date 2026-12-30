@@ -245,6 +245,18 @@ describe("table", () => {
     const locked = columns.filter(({ editable }) => !editable).map(({ key }) => key);
     expect(locked).toEqual([INDEX, "group", "actor", "duration"]);
   });
+  test("only a column that can be edited has checkboxes", () => {
+    const labels = { kind: "category" as const, categories: ["False", "True"], values: [0, 1] };
+    const columns = buildColumns(
+      [
+        { ...labels, key: "valid", editable: true },
+        { ...labels, key: "true_category", editable: false },
+      ],
+      "frames",
+      [],
+    );
+    expect(columns.slice(1).map(({ kind }) => kind)).toEqual(["checkbox", "category"]);
+  });
   test("invalid inputs are explained", () => {
     expect(parseInput(column("actor"), 0, "1.5")).toEqual({
       error: "Input must be a whole number.",

@@ -6,6 +6,7 @@ import type { Notation } from "./numbers.ts";
 import type { TimeUnit } from "./settings.ts";
 import { formatTime, timeNotation, unitsOf } from "./time.ts";
 
+/** A checkbox can always be changed. In other columns, `True` and `False` are labels. */
 export type Kind = "int" | "float" | "category" | "checkbox";
 
 export interface Column {
@@ -65,11 +66,12 @@ export function buildColumns(data: ColumnData[], unit: TimeUnit, rates: number[]
     // Only whole numbers are frames.
     const time = TIMES.includes(key) && kind === "int" ? factors : null;
     const label = kind === "category";
+    const checkbox = editable && isCheckbox(categories);
     const named = IDENTITY.includes(key);
     return {
       key,
       title: columnTitle(key, unit),
-      kind: isCheckbox(categories) ? "checkbox" : time ? "float" : named && !label ? "int" : kind,
+      kind: checkbox ? "checkbox" : time ? "float" : named && !label ? "int" : kind,
       values: time ? values.map((value, row) => value * time[row]!) : values,
       categories,
       selectable: label || named,
