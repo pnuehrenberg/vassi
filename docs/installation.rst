@@ -473,6 +473,10 @@ in the terminal.
    ``vassi.review`` needs these libraries, which a server without a screen often lacks. On
    Ubuntu, run ``sudo apt install libegl1 libgl1``.
 
+``DLL load failed while importing skia``
+   ``vassi.review`` needs the C++ library of Microsoft, which some computers with Windows
+   lack. Download it from https://aka.ms/vc14/vc_redist.x64.exe and run the file.
+
 ``UnicodeEncodeError: 'charmap' codec can't encode characters``
    On Windows, Python writes the output of a script into a file or a pipe with an encoding
    that lacks the lines of the printed tables. Add ``-X utf8`` to the command, for example
