@@ -11,6 +11,7 @@ from pathlib import Path
 
 import optuna
 import pytest
+from optuna.storages.journal import JournalFileOpenLock, JournalFileSymlinkLock
 
 from tests._links import require_links
 from tests._optimization_fixtures import (
@@ -236,6 +237,43 @@ def test_a_user_who_cannot_create_symbolic_links_can_write_a_journal(
     monkeypatch.setattr(os, "symlink", refuse)
     load_study(path).set_user_attr("key", "value")
     assert load_study(path).user_attrs == {"key": "value"}
+
+
+class _Clock:
+    """A clock on which 10 s pass between two looks at it."""
+
+    def __init__(self) -> None:
+        self.seconds: int = 0
+
+    def monotonic(self) -> int:
+        self.seconds += 10
+        if self.seconds > 200:
+            raise TimeoutError("the lock was not taken over")
+        return self.seconds
+
+    def sleep(self, _seconds: float) -> None:
+        pass
+
+
+@pytest.mark.parametrize("lock", ["symlink", "open"])
+def test_the_lock_of_a_process_that_crashed_is_taken_over(
+    lock: LockKind, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if lock == "symlink":
+        require_links(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    path = Path("runs", "study.log")
+    path.parent.mkdir()
+    _write_journal(path, "study")
+    with monkeypatch.context() as crash:
+        for kind in (JournalFileSymlinkLock, JournalFileOpenLock):
+            crash.setattr(kind, "release", lambda _: None)
+        load_study(path, lock=lock).set_user_attr("before", 1)
+    assert _names(path.parent) == ["study.log", "study.log.lock"]
+    monkeypatch.setattr("optuna.storages.journal._file.time", _Clock())
+    load_study(path, lock=lock).set_user_attr("after", 2)
+    assert _names(path.parent) == ["study.log"]
+    assert load_study(path).user_attrs == {"before": 1, "after": 2}
 
 
 def test_a_search_from_zero_deletes_the_journal_and_a_lock_that_was_left(

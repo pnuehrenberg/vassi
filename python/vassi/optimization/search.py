@@ -365,8 +365,9 @@ def _make_storage(path: Path, lock: LockKind) -> JournalStorage:
     The symlink lock is the default of Optuna. It works on all versions of NFS. The
     open lock creates a file with ``O_EXCL``, which needs version 3 or later.
     """
-    # Optuna accepts only a string, to which it appends ``.lock``.
-    journal = str(path)
+    # Optuna accepts only a string, to which it appends ``.lock``. The symbolic link
+    # leads to this path. A relative one would start at the folder of the link.
+    journal = str(path.absolute())
     lock_obj = (
         JournalFileSymlinkLock(journal)
         if lock == "symlink"
@@ -929,9 +930,11 @@ def run_optuna_hyperparameter_search(
             ``resume=False``.
         lock: How a process locks the journal while it writes. ``"symlink"``
             creates a symbolic link, which works on every network drive with
-            NFS. ``"open"`` creates a file, which needs version 3 or later of
-            NFS. The default is ``"open"`` on Windows, where most users cannot
-            create symbolic links, and ``"symlink"`` on other systems.
+            NFS. If a process crashes, computers or containers that see the
+            journal at another path cannot remove its link and wait without end.
+            ``"open"`` creates a file, which needs version 3 or later of NFS. The
+            default is ``"open"`` on Windows, where most users cannot create
+            symbolic links, and ``"symlink"`` on other systems.
         resume: Whether to continue the study in an existing journal at
             ``storage_path``. Defaults to ``True``. With ``False``, the root rank
             deletes the journal, with every study in it, and its ``.lock`` file. The
