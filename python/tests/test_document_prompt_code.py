@@ -1449,11 +1449,12 @@ def test_a_search_with_several_worker_processes_runs(search_folder: Path) -> Non
         ]
     )
     _ = Path("search.py").write_text(script, encoding="utf-8")
-    # a separate process, because the workers import the script
+    # A separate process, because the workers import the script. On Windows, the default
+    # encoding of a pipe lacks the lines of the printed tables.
     done = subprocess.run(
-        [sys.executable, "search.py"],
+        [sys.executable, "-X", "utf8", "search.py"],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=False,
         timeout=300,
     )

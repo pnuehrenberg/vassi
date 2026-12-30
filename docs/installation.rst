@@ -473,6 +473,11 @@ in the terminal.
    ``vassi.review`` needs these libraries, which a server without a screen often lacks. On
    Ubuntu, run ``sudo apt install libegl1 libgl1``.
 
+``UnicodeEncodeError: 'charmap' codec can't encode characters``
+   On Windows, Python writes the output of a script into a file or a pipe with an encoding
+   that lacks the lines of the printed tables. Add ``-X utf8`` to the command, for example
+   ``python -X utf8 script.py > output.txt``.
+
 .. _problems-of-the-build:
 
 Problems of the build
