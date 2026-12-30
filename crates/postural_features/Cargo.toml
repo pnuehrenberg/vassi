@@ -12,8 +12,6 @@ publish.workspace = true
 python = ["dep:pyo3", "dep:numpy", "dep:py_backed_ndarray"]
 
 [dependencies]
-# Needs LLVM 22 to build and its shared library to run.
-inkwell = { version = "0.9", features = ["llvm22-1-force-dynamic"] }
 ndarray = { workspace = true, features = ["rayon"] }
 rayon = { workspace = true }
 # Parses config files, which have Python syntax.
@@ -22,6 +20,15 @@ rustpython-parser = { version = "0.4", default-features = false, features = ["nu
 numpy = { workspace = true, optional = true }
 py_backed_ndarray = { workspace = true, optional = true }
 pyo3 = { workspace = true, optional = true }
+
+# LLVM 22 compiles the kernels. Its shared library is needed to build and to run.
+[target.'cfg(not(any(windows, static_llvm)))'.dependencies]
+inkwell = { version = "0.9", features = ["llvm22-1-force-dynamic"] }
+
+# With `RUSTFLAGS="--cfg static_llvm"`, and always on Windows, LLVM becomes a part of the
+# compiled module. llvm-sys cannot link to a shared LLVM on Windows.
+[target.'cfg(any(windows, static_llvm))'.dependencies]
+inkwell = { version = "0.9", features = ["llvm22-1-force-static", "no-libffi-linking"] }
 
 [dev-dependencies]
 approx = "0.5"
