@@ -30,7 +30,7 @@ const JIT_DEPTH: usize = 6;
 const PRICED_DEPTH: usize = 8;
 
 /// `build_kernel` for a temporal kernel, without the pass.
-fn compile_without_pass(graph: &Arc<LogicalNode>) -> Kernel {
+pub(crate) fn compile_without_pass(graph: &Arc<LogicalNode>) -> Kernel {
     let ctx = CompileContext::from_ast(graph);
     let ast = Arc::clone(graph);
     if has_cache_nodes(graph) {

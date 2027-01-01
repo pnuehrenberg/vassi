@@ -22,7 +22,7 @@ use crate::physical::ResolvedRowMask;
 use crate::primitives::FillMode;
 
 use super::ctx_offsets;
-use super::loads::{LlvmEnv, LoadMode, clamp_k_for_partial_mode};
+use super::loads::{LlvmEnv, lane_feature};
 use super::utils::{JitStackValue, load_ctx_field, splat_to_vector};
 
 /// The rows a subtree is computed for when nothing above it moved them: the
@@ -45,8 +45,8 @@ enum FeatureValue<'ctx> {
 
 impl<'ctx> FeatureValue<'ctx> {
     /// `values` as a constant where they agree, and as a global constant array
-    /// otherwise. The table is part of the compiled module, which leaves the
-    /// executor no pointer to keep current between sections.
+    /// otherwise. The table is part of the compiled module, and the context has no
+    /// field for it.
     fn of(
         context: &'ctx Context,
         module: &Module<'ctx>,
@@ -110,13 +110,11 @@ fn mask_lanes<'ctx>(
     rows: &[IntValue<'ctx>],
     mask: &ResolvedRowMask,
     mask_idx: usize,
-    load_mode: LoadMode,
     lanes: u32,
 ) -> MaskLanes<'ctx> {
     let context = env.context;
     let builder = env.builder;
     let i32_type = context.i32_type();
-    let i64_type = context.i64_type();
 
     let shared_offset = mask.constant_offset();
     let shared_reach = mask.constant_reach();
@@ -158,11 +156,6 @@ fn mask_lanes<'ctx>(
         .build_int_truncate(t_len, i32_type, "mask_t_len")
         .unwrap();
     let k_base = load_ctx_field(context, builder, ctx_ptr, ctx_offsets::K_BASE);
-    let num_features = if load_mode == LoadMode::Partial {
-        load_ctx_field(context, builder, ctx_ptr, ctx_offsets::NUM_FEATURES)
-    } else {
-        i64_type.const_zero()
-    };
 
     let mut resolved = MaskLanes {
         at: Vec::with_capacity(lanes as usize),
@@ -177,14 +170,7 @@ fn mask_lanes<'ctx>(
             resolved.last.push(resolved.last[0]);
             continue;
         }
-        let k = builder
-            .build_int_add(
-                k_base,
-                i64_type.const_int(lane as u64, false),
-                &format!("mask_k_{lane}"),
-            )
-            .unwrap();
-        let k = clamp_k_for_partial_mode(context, builder, k, num_features, load_mode);
+        let k = lane_feature(env, k_base, lane);
 
         let row = builder
             .build_int_truncate(rows[lane as usize], i32_type, &format!("mask_row_{lane}"))
@@ -222,12 +208,11 @@ pub(super) fn emit_enter_row_scope<'ctx>(
     rows: &[IntValue<'ctx>],
     mask: &ResolvedRowMask,
     mask_idx: usize,
-    load_mode: LoadMode,
     lanes: u32,
 ) -> Vec<IntValue<'ctx>> {
     let builder = env.builder;
     let i64_type = env.context.i64_type();
-    let resolved = mask_lanes(env, module, ctx_ptr, rows, mask, mask_idx, load_mode, lanes);
+    let resolved = mask_lanes(env, module, ctx_ptr, rows, mask, mask_idx, lanes);
 
     (0..lanes as usize)
         .map(|lane| {
@@ -267,7 +252,6 @@ pub(super) fn emit_row_mask<'ctx>(
     value: JitStackValue<'ctx>,
     mask: &ResolvedRowMask,
     mask_idx: usize,
-    load_mode: LoadMode,
     lanes: u32,
 ) -> JitStackValue<'ctx> {
     let context = env.context;
@@ -279,8 +263,8 @@ pub(super) fn emit_row_mask<'ctx>(
         _ => f64_type.const_float(f64::NAN),
     };
     let fill = splat_to_vector(context, builder, fill, lanes);
-    let resolved = mask_lanes(env, module, ctx_ptr, rows, mask, mask_idx, load_mode, lanes);
-    let edge = matches!(mask.fill, Some(FillMode::Edge));
+    let resolved = mask_lanes(env, module, ctx_ptr, rows, mask, mask_idx, lanes);
+    let edge = mask.is_edge_fill();
 
     let valid: Vec<IntValue<'ctx>> = (0..lanes as usize)
         .map(|lane| {

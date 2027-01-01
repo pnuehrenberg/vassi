@@ -13,11 +13,11 @@
 //! - `R_v`: the references to the node, from `multiplicity::reference_counts`
 //! - `C_v`: the entries a cache over the node would have, its cardinality times
 //!   the time offsets it is read at (`compiler::offset_multiplicity`)
-//! - `K_v`: the width of the section its references are lowered into, from
-//!   [`section_widths`]
+//! - `K_v`: the width of the program its references are lowered into, from
+//!   [`program_widths`]
 //!
 //! The first two conditions save instructions, and with them compile time. The
-//! third keeps the pass from making a graph slower to compute.
+//! third declines a cache that has more entries than its references can read.
 
 use std::sync::Arc;
 
@@ -43,7 +43,7 @@ type Candidate = (Arc<LogicalNode>, bool);
 pub(crate) fn choose(root: &Arc<LogicalNode>) -> ChosenSet {
     let counts = reference_counts(root);
     let order = reverse_topological_order(root);
-    let sections = section_widths(root, &order, &counts);
+    let widths = program_widths(root, &order, &counts);
     let entries = offset_multiplicity(root);
     let mut chosen = ChosenSet::empty();
 
@@ -64,11 +64,11 @@ pub(crate) fn choose(root: &Arc<LogicalNode>) -> ChosenSet {
         // `.0` is the instruction count, `.1` the slots.
         let subtree = subtree_cost(&node, moved_rows, &chosen).0;
         // Every candidate has an entry. 0 would decline a missing one.
-        let section = sections.get(&node, moved_rows).copied().unwrap_or(0);
+        let width = widths.get(&node, moved_rows).copied().unwrap_or(0);
         // The buffer has an entry per feature and time offset, and
         // `offset_multiplicity` is the walk that lays them out.
         let body = node.cardinality().saturating_mul(entries.of(&node));
-        if admits(subtree, references, body, section) {
+        if admits(subtree, references, body, width) {
             chosen.insert(&node, moved_rows);
         }
     }
@@ -76,13 +76,13 @@ pub(crate) fn choose(root: &Arc<LogicalNode>) -> ChosenSet {
     chosen
 }
 
-/// The width of the section each candidate's references are lowered into, `K_v`.
+/// The width of the program each candidate's references are lowered into, `K_v`.
 ///
-/// The compiled output is a set of sections: the main program with the
+/// The compiled output is a set of programs: the main program with the
 /// cardinality of the root, and one per cache with the cardinality of its body.
-/// `emit_batch_loop` runs every instruction of a section once per feature of that
-/// section, also where a consumer keeps only a few of the features. The
-/// references to a node cost `S_v * R_v * K_v` inlined.
+/// A cache computes each of its entries. An inlined copy runs for the features of
+/// its program that need it, and the references to a node cost at most
+/// `S_v * R_v * K_v` inlined.
 ///
 /// The width starts at the root and is pushed down along each parent edge:
 ///
@@ -92,28 +92,28 @@ pub(crate) fn choose(root: &Arc<LogicalNode>) -> ChosenSet {
 ///
 /// A parent may be cached in two cases:
 ///
-/// - It is a `Cache`, which is a section at any reference count. Its other reads
+/// - It is a `Cache`, which is a program at any reference count. Its other reads
 ///   are `CacheLoad` leaves, and a cache written by hand sits at `R = 1`.
 /// - It has at least two references. The decision itself is not known here:
 ///   [`choose`] takes children before parents, and this pass takes parents first.
 ///
 /// The second case also covers parents the rule declines later. Their references
-/// land in the section of the parent, `K_p`. The smaller of `C_p` and `K_p` is
+/// land in the program of the parent, `K_p`. The smaller of `C_p` and `K_p` is
 /// safe for both outcomes: a `K` that is too small can only decline a candidate.
-fn section_widths(
+fn program_widths(
     root: &Arc<LogicalNode>,
     order: &[Candidate],
     counts: &ReferenceCounts,
 ) -> ScopeKeyed<usize> {
     let root_width = root.cardinality();
     let mut widths: ScopeKeyed<usize> = ScopeKeyed::default();
-    // The root has no parent edge. Its section is the main program.
+    // The root has no parent edge. Its features are those of the main program.
     widths.insert(root, false, root_width);
 
     for (node, moved_rows) in order.iter().rev() {
         // Every pair has an entry. 0 would decline what is below a missing one.
         let here = widths.get(node, *moved_rows).copied().unwrap_or(0);
-        // A cached parent puts its children inside a section of its own.
+        // A cached parent puts its children inside a program of its own.
         let below = if counts.get(node, *moved_rows) >= 2
             || matches!(node.as_ref(), LogicalNode::Cache { .. })
         {
@@ -143,18 +143,18 @@ fn section_widths(
 /// `R_v` is 0 for the body of a cache written by hand, and `S_v` reaches
 /// millions on deeply nested graphs. All arithmetic saturates.
 ///
-/// `section` does not contain the time offsets below a shift, which `body` does.
+/// `width` does not contain the time offsets below a shift, which `body` does.
 /// A candidate under a shift can be declined where inlining costs more.
-fn admits(subtree: usize, references: usize, body: usize, section: usize) -> bool {
+fn admits(subtree: usize, references: usize, body: usize, width: usize) -> bool {
     // No test depends on this condition, see [`FLOOR`].
     subtree >= FLOOR
         && subtree.saturating_mul(references.saturating_sub(1))
             > ALPHA.saturating_add(BETA.saturating_mul(references))
-        // A cache section computes its body once per entry of the buffer. The
-        // inlined copies compute it once per feature of the section that holds
+        // The program of a cache computes its body once per entry of the buffer. The
+        // inlined copies compute it at most once per feature of the program that holds
         // them. Equality is admitted: a `Reduce` reads its whole body per
         // feature, and `R_v * K_v` equals `C_v` for a body it alone reads.
-        && body <= references.saturating_mul(section)
+        && body <= references.saturating_mul(width)
 }
 
 /// Every `(node, scope)` pair reachable from `root`, children before parents.
@@ -276,26 +276,24 @@ mod tests {
     }
 
     /// The magnitude of `narrowing_graph(33)` has `C = 33` and `R = 2`, and its
-    /// references sit in the root's section of `K = 2` features. A cache computes
-    /// 33 lanes per timestamp and inlining `R * K = 4`. In `benches/cache.rs`
-    /// (`cse_throughput`) the cache is 4 times slower for this shape and 36 times
-    /// for a width of 1089. The first two conditions of the rule admit it.
+    /// references sit in the root's program of `K = 2` features. A cache computes
+    /// 33 values per row and inlining at most `R * K = 4`. The first two conditions of
+    /// the rule admit it.
     #[test]
     fn declines_a_wide_body_whose_references_narrow_it() {
         let chosen = choose(&testing::narrowing_graph(33));
         assert!(
             chosen.is_empty(),
-            "a body 33 wide reached from a 2-feature section must not be cached",
+            "a body 33 wide reached from a 2-feature program must not be cached",
         );
     }
 
     /// `K_v` is not the width of the root where a cached ancestor sits between.
     ///
-    /// The 2-feature `pair` has 32 references and becomes a section of its own,
+    /// The 2-feature `pair` has 32 references and becomes a program of its own,
     /// and the 33-wide body below it is read only there: `33 > 2 * 2` declines
     /// it. Against the 64 features of the root it would be admitted
-    /// (`33 <= 2 * 64`), and cost 136 lane operations per timestamp where
-    /// inlining costs 16.
+    /// (`33 <= 2 * 64`).
     #[test]
     fn prices_a_body_against_the_cached_ancestor_that_narrows_it() {
         let points: Vec<usize> = (0..33).collect();
@@ -316,21 +314,21 @@ mod tests {
 
         assert!(
             chosen.contains(&pair.n(), false),
-            "the 32-times-referenced pair is what creates the narrow section",
+            "the 32-times-referenced pair is what creates the narrow program",
         );
         assert!(
             !chosen.contains(&body.n(), false),
-            "the body's references sit inside the pair's 2-feature section, \
+            "the body's references sit inside the pair's 2-feature program, \
              not the root's 64-feature one",
         );
         assert_eq!(chosen.len(), 1, "the pair is the only admitted candidate");
     }
 
-    /// A `Cache` written by hand is a section at `R = 1`.
+    /// A `Cache` written by hand is a program at `R = 1`.
     ///
     /// The reference count alone gives the body `K = 66` and admits it
-    /// (`33 <= 2 * 66`). The section of the cache gives `K = 2` and declines it
-    /// (`33 > 2 * 2`), at 136 lane operations per timestamp against 16 inlined.
+    /// (`33 <= 2 * 66`). The program of the cache gives `K = 2` and declines it
+    /// (`33 > 2 * 2`).
     #[test]
     fn declines_a_wide_body_inside_a_hand_written_cache_that_narrows_it() {
         let points: Vec<usize> = (0..33).collect();
@@ -347,7 +345,7 @@ mod tests {
         ]);
         // R = 1: further reads would be `CacheLoad` leaves.
         let cached = inner.cache("u");
-        // A wide sibling makes the enclosing section wider than the cache body.
+        // A wide sibling makes the enclosing program wider than the cache body.
         let spread = ExprBuilder::<Point>::new("pose", 33)
             .select(&(0..32).collect::<Vec<_>>())
             .expect("select");
@@ -361,19 +359,18 @@ mod tests {
 
         assert!(
             !chosen.contains(&body.n(), false),
-            "a hand-written cache is a section whatever its reference count, \
+            "a hand-written cache is a program whatever its reference count, \
              so the body's references land in its 2 features, not the root's 66",
         );
         assert!(chosen.is_empty(), "nothing in this graph is worth caching");
     }
 
-    /// A parent with two references that the rule declines is no section.
+    /// A parent with two references that the rule declines is no program.
     ///
     /// The 66-wide `wide` is declined (`66 > 2 * 2`) and inlined into the
-    /// 2-feature section of the root, and the references to the 33-wide `d` land
+    /// 2-feature program of the root, and the references to the 33-wide `d` land
     /// there. The width of `wide` would give `K = 66` and admit `d`
-    /// (`33 <= 2 * 66`). The smaller width `K = 2` declines it, at 136 lane
-    /// operations per timestamp with a cache against 16 inlined.
+    /// (`33 <= 2 * 66`). The smaller width `K = 2` declines it.
     #[test]
     fn declines_a_wide_body_under_a_parent_the_rule_itself_declines() {
         let points: Vec<usize> = (0..33).collect();
@@ -398,11 +395,11 @@ mod tests {
 
         assert!(
             !chosen.contains(&wide.n(), false),
-            "the 66-wide parent is itself narrowed to a 2-feature section",
+            "the 66-wide parent is itself narrowed to a 2-feature program",
         );
         assert!(
             !chosen.contains(&d.n(), false),
-            "a declined parent does not become a section: its children's \
+            "a declined parent does not become a program: its children's \
              references still land where its own do",
         );
         assert!(chosen.is_empty(), "nothing in this graph is worth caching");
@@ -410,14 +407,14 @@ mod tests {
 
     /// A wide body that its consumers read in full is cached.
     ///
-    /// The 33-wide body has `R = 67` in a section of `K = 35` features:
+    /// The 33-wide body has `R = 67` in a program of `K = 35` features:
     /// `33 <= 67 * 35`.
     #[test]
-    fn still_admits_a_body_no_wider_than_the_section_that_holds_it() {
+    fn still_admits_a_body_no_wider_than_the_program_that_holds_it() {
         let chosen = choose(&testing::wide_shared_graph(33));
         assert!(
             !chosen.is_empty(),
-            "shared reuse at section width must stay admitted"
+            "shared reuse at program width must stay admitted"
         );
     }
 
@@ -474,9 +471,9 @@ mod tests {
     /// `wide` has 3 features and two references below a shift of 3 offsets, and
     /// the two `select` calls above narrow the root to `K = 2` features. Its
     /// cardinality alone is admissible (`3 <= 2 * 2`), and its entries are not
-    /// (`3 * 3 > 2 * 2`): 9 lane operations per timestamp against 4 inlined.
+    /// (`3 * 3 > 2 * 2`).
     #[test]
-    fn declines_a_body_the_offsets_above_it_would_widen_past_its_section() {
+    fn declines_a_body_the_offsets_above_it_would_widen_past_its_program() {
         let pose = ExprBuilder::<Point>::new("pose", 4);
         let anchor = ExprBuilder::<Point>::new("pose", 4)
             .select(&[0])
@@ -503,7 +500,7 @@ mod tests {
         assert!(
             !chosen.contains(&wide.n(), false),
             "a 3-feature body read at 3 offsets holds 9 buffer entries, which \
-             the 2-feature section its references sit in cannot pay for",
+             the 2-feature program its references sit in cannot pay for",
         );
         assert!(chosen.is_empty(), "nothing in this graph is worth caching");
     }

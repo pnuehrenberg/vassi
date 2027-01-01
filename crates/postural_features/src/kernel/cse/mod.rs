@@ -4,7 +4,7 @@
 //! becomes one shared `Cache` and is lowered once.
 
 #[cfg(test)]
-mod equivalence;
+pub(crate) mod equivalence;
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -42,10 +42,11 @@ pub(crate) const BETA: usize = 1;
 /// The smallest subtree that is cached, in instructions.
 ///
 /// With `ALPHA = 0` and `BETA = 1` the rule in [`admit::admits`] needs `S >= 3`
-/// at two references and `S >= 2` at more. In `benches/cache.rs`, a floor of 4
-/// halves the number of caches on nested reuse, for 12% more instructions and the
-/// same speed. A floor of 5 declines the bodies of 4 instructions that a cache
-/// speeds up.
+/// at two references and `S >= 2` at more. A floor of 4 declines displacements, which
+/// are two loads and their difference, and kernels that use one several times need
+/// more time. The nested reuse in `benches/cache.rs` has half as many caches with it,
+/// and needs a quarter less time. A floor of 5 also declines distances, which have 4
+/// instructions.
 pub(crate) const FLOOR: usize = 3;
 
 /// A value per node and scope: whether an edge fill moves the rows the node is

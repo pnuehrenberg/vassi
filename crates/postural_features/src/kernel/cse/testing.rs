@@ -241,8 +241,8 @@ pub(crate) fn deep_and_wide_graph(depth: usize, width: usize) -> Arc<LogicalNode
 
 /// A body of `width` features whose two references keep one feature each.
 ///
-/// The magnitude has `C = width` and `R = 2` in the root's section of `K = 2`
-/// features. A cache computes `width` lanes per timestamp and inlining 4. The
+/// The magnitude has `C = width` and `R = 2` in the root's program of `K = 2`
+/// features. A cache computes `width` values per row and inlining 2. The
 /// same shape is `build_narrowing_consumers(width, 1)` in `benches/cache.rs`.
 pub(crate) fn narrowing_graph(width: usize) -> Arc<LogicalNode> {
     let points: Vec<usize> = (0..width).collect();
@@ -263,7 +263,7 @@ pub(crate) fn narrowing_graph(width: usize) -> Arc<LogicalNode> {
 /// The body of [`narrowing_graph`], read in full by every consumer.
 ///
 /// At `width = 33` the magnitude has `C = 33` and `R = 67`, one from the
-/// concatenation and 33 from each of the two reductions, in a section of `K = 35`
+/// concatenation and 33 from each of the two reductions, in a program of `K = 35`
 /// features. The same shape is `build_wide_shared(width)` in `benches/cache.rs`.
 pub(crate) fn wide_shared_graph(width: usize) -> Arc<LogicalNode> {
     let points: Vec<usize> = (0..width).collect();

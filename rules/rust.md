@@ -64,9 +64,11 @@ example `cargo test -p trajectory --test workflow`.
   above. An `Extractor` gets an element, the row numbers and the output array. It does not
   know the sampling.
 - **`postural_features`**: an `ExprBuilder` builds a tree of `LogicalNode`s, which becomes
-  `OpNode`s, `ByteCode` and then machine code from LLVM. A kernel is one function without
-  arrays for intermediate results. Points, vectors and scalars are different types, and so
-  are static and shifted expressions.
+  `OpNode`s, `ByteCode` and then machine code from LLVM. The machine code computes one
+  timestamp. `physical/section.rs` divides the features into sections that run the same
+  instructions. Each section has small functions, which compute several features at once.
+  Only caches store intermediate results in arrays. Points, vectors and scalars are
+  different types, and so are static and shifted expressions.
 - LLVM compiles the kernels when a script runs. It uses only instructions that every x86-64
   processor has. Keep it this way. In measurements, kernels with AVX-512 were slower, and
   kernels with AVX2 were about as fast.

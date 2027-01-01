@@ -9,30 +9,29 @@ use crate::input::InputData;
 use crate::logical::LogicalNode;
 use crate::logical::names;
 use crate::physical::{
-    ByteCode, BytecodeError, OpNode, SlotKind, SlotOverflow, SourceRequirement, compile_bytecode,
-    compile_bytecode_with_sources,
+    ByteCode, BytecodeError, Instruction, OpNode, SlotKind, SlotOverflow, SourceRequirement,
+    compile_bytecode, compile_bytecode_with_sources,
 };
 
 use super::compiler::CompiledExpression;
 
-use super::jit::{JitCompiler, JitContext, JitKernel, LoadResolved, SourceStrides};
+use super::jit::{JitCompiler, JitContext, JitError, JitKernel, SourceStrides};
 
-/// Number a kernel's sources for the shared source-index maps.
+/// Number a kernel's sources for the shared source-index maps, in the order of their
+/// `names`. A name that is given twice has one number.
 ///
 /// The index becomes a bytecode operand, so a count past the operand width is
 /// an error rather than a wrap that would alias two sources onto one slot.
 fn number_sources(
     names: &[String],
     kind: SlotKind,
-) -> Result<std::collections::HashMap<String, u32>, super::jit::JitError> {
-    names
-        .iter()
-        .enumerate()
-        .map(|(i, name)| {
-            let idx = u32::try_from(i).map_err(|_| SlotOverflow { kind })?;
-            Ok((name.clone(), idx))
-        })
-        .collect()
+) -> Result<std::collections::HashMap<String, u32>, JitError> {
+    let mut numbers = std::collections::HashMap::new();
+    for name in names {
+        let next = u32::try_from(numbers.len()).map_err(|_| SlotOverflow { kind })?;
+        numbers.entry(name.clone()).or_insert(next);
+    }
+    Ok(numbers)
 }
 
 // ============================================================================
@@ -55,16 +54,12 @@ fn with_adjacent_values<D: Dimension>(source: ArrayView<'_, f64, D>) -> CowArray
 
 /// Data prepared for JIT static source access.
 ///
-/// The pointer fields point into `sources` and `resolved_indices`.
+/// `source_ptrs` points into `sources`.
 struct StaticSourceData<'a> {
     #[allow(dead_code)]
     sources: Vec<CowArray<'a, f64, Ix2>>,
     /// Address of each source.
     source_ptrs: Vec<*const f64>,
-    /// Points each load reads. `resolved_ptrs` points into them.
-    #[allow(dead_code)]
-    resolved_indices: Vec<Vec<usize>>,
-    resolved_ptrs: Vec<*const usize>,
     /// Stride of the point axis of each source, in bytes.
     strides: Vec<usize>,
 }
@@ -205,10 +200,103 @@ fn derive_names_from_ast(
     }
 }
 
-/// Array with the alignment of a vector of four f64 lanes, which the compiled
-/// code stores as a whole.
-#[repr(C, align(32))]
-struct AlignedF64x4([f64; 4]);
+// ============================================================================
+// Checks of the bytecode
+// ============================================================================
+
+/// Refuse programs that the compiled code would run outside of its arrays.
+///
+/// The expressions of the builder pass. A caller can also make a kernel from other nodes,
+/// or with another width.
+///
+/// `cache_features` is the number of features of each cache.
+fn check_programs(
+    caches: &[ByteCode],
+    cache_features: &[usize],
+    main: &ByteCode,
+    dimensionality: usize,
+) -> Result<(), JitError> {
+    let refuse = |reason: String| Err(JitError::Codegen(reason));
+    let points_of =
+        |source: Option<SourceRequirement>| source.map_or(0, |source| source.cardinality);
+
+    let width = if main.is_scalar_output() { 1 } else { 2 };
+    if dimensionality != width {
+        return refuse(format!(
+            "{dimensionality} values per feature are requested, and the expression has {width}"
+        ));
+    }
+    for (i, program) in caches.iter().chain([main]).enumerate() {
+        // The programs share the arrays of the sources, which follow the names of `main`.
+        if !main.source_names().starts_with(program.source_names())
+            || !main
+                .static_source_names()
+                .starts_with(program.static_source_names())
+        {
+            return refuse("a cache reads a source that the names of the sources lack".into());
+        }
+        for instruction in program.instructions() {
+            match *instruction {
+                Instruction::LoadValue {
+                    load_idx,
+                    source_idx,
+                } => check_entries(
+                    program.load_resolved()[load_idx as usize]
+                        .iter()
+                        .map(|(point, _)| *point),
+                    "source",
+                    points_of(program.source_requirements()[source_idx as usize]),
+                )?,
+                Instruction::LoadStaticValue {
+                    load_idx,
+                    source_idx,
+                } => check_entries(
+                    program.static_load_resolved()[load_idx as usize]
+                        .iter()
+                        .copied(),
+                    "source",
+                    points_of(program.static_source_requirements()[source_idx as usize]),
+                )?,
+                Instruction::LoadCacheValue {
+                    load_idx,
+                    cache_idx,
+                    is_scalar,
+                } => {
+                    let cache = cache_idx as usize;
+                    if cache >= i || caches[cache].is_scalar_output() != is_scalar {
+                        return refuse(format!(
+                            "the cache {cache} is computed after its reader or has another \
+                             number of values per feature"
+                        ));
+                    }
+                    check_entries(
+                        program.cache_load_resolved()[load_idx as usize]
+                            .iter()
+                            .copied(),
+                        "cache",
+                        cache_features[cache],
+                    )?;
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a load of an entry that a source or a cache with `len` entries does not have.
+fn check_entries(
+    mut entries: impl Iterator<Item = usize>,
+    array: &str,
+    len: usize,
+) -> Result<(), JitError> {
+    match entries.find(|entry| *entry >= len) {
+        Some(entry) => Err(JitError::Codegen(format!(
+            "a load reads the entry {entry} of a {array} with {len}"
+        ))),
+        None => Ok(()),
+    }
+}
 
 // ============================================================================
 // BaseKernel
@@ -238,16 +326,21 @@ impl std::fmt::Debug for BaseKernel {
 
 impl BaseKernel {
     /// Compile a tree of `OpNode`s to bytecode and then to native code.
-    pub fn new(
-        root: OpNode,
+    pub fn new(root: OpNode, num_features: usize, dimensionality: usize) -> Result<Self, JitError> {
+        let bytecode = compile_bytecode(&root, num_features)?;
+        Self::from_bytecode(&[], &[], bytecode, num_features, dimensionality)
+    }
+
+    /// Compile the main program `bytecode` after the programs of the caches it reads.
+    fn from_bytecode(
+        caches: &[ByteCode],
+        cache_features: &[usize],
+        bytecode: ByteCode,
         num_features: usize,
         dimensionality: usize,
-    ) -> Result<Self, super::jit::JitError> {
-        let bytecode = compile_bytecode(&root, num_features)?;
-
-        let compiler = JitCompiler::new()?;
-        let jit_kernel = compiler.compile(&bytecode)?;
-
+    ) -> Result<Self, JitError> {
+        check_programs(caches, cache_features, &bytecode, dimensionality)?;
+        let jit_kernel = JitCompiler::new()?.compile(caches, &bytecode, num_features)?;
         Ok(Self {
             jit_kernel,
             bytecode,
@@ -262,19 +355,17 @@ impl BaseKernel {
         compiled: CompiledExpression,
         source_idx_map: std::collections::HashMap<String, u32>,
         static_source_idx_map: std::collections::HashMap<String, u32>,
-    ) -> Result<Self, super::jit::JitError> {
-        let cache_bytecodes: Vec<(ByteCode, usize, bool)> = compiled
+    ) -> Result<Self, JitError> {
+        let cache_bytecodes: Vec<ByteCode> = compiled
             .cache_kernels
             .iter()
             .map(|cache_def| {
-                let bytecode = compile_bytecode_with_sources(
+                compile_bytecode_with_sources(
                     &cache_def.compiled.op_node,
                     cache_def.compiled.cardinality,
                     source_idx_map.clone(),
                     static_source_idx_map.clone(),
-                )?;
-                let is_scalar = cache_def.compiled.dimensionality == 1;
-                Ok((bytecode, cache_def.compiled.cardinality, is_scalar))
+                )
             })
             .collect::<Result<_, BytecodeError>>()?;
 
@@ -286,22 +377,32 @@ impl BaseKernel {
         )?;
         // Only the main bytecode is kept. It takes over what the caches read, and
         // `validate_sources` checks a source that is read inside a cache alone.
-        for (cache_bytecode, _, _) in &cache_bytecodes {
+        for cache_bytecode in &cache_bytecodes {
             main_bytecode.absorb_source_requirements(cache_bytecode)?;
         }
-        let main_num_features = compiled.main.cardinality;
-        let dimensionality = compiled.main.dimensionality;
+        let cache_features: Vec<usize> = compiled
+            .cache_kernels
+            .iter()
+            .map(|cache_def| cache_def.compiled.cardinality)
+            .collect();
+        Self::from_bytecode(
+            &cache_bytecodes,
+            &cache_features,
+            main_bytecode,
+            compiled.main.cardinality,
+            compiled.main.dimensionality,
+        )
+    }
 
-        let compiler = JitCompiler::new()?;
-        let jit_kernel =
-            compiler.compile_with_caches(&cache_bytecodes, &main_bytecode, main_num_features)?;
-
-        Ok(Self {
-            jit_kernel,
-            bytecode: main_bytecode,
-            num_features: main_num_features,
-            dimensionality,
-        })
+    /// Refuse a kernel that reads a temporal source. The names of the main program
+    /// include those of the caches, see `check_programs`.
+    fn without_time(self) -> Result<Self, JitError> {
+        match self.bytecode.source_names().first() {
+            Some(name) => Err(JitError::Codegen(format!(
+                "a static kernel reads the temporal source '{name}'"
+            ))),
+            None => Ok(self),
+        }
     }
 
     /// Get the number of output features
@@ -317,16 +418,6 @@ impl BaseKernel {
     /// Get reference to the bytecode (for debugging/testing).
     pub fn bytecode(&self) -> &ByteCode {
         &self.bytecode
-    }
-
-    /// Get whether this kernel produces scalar output
-    fn is_scalar(&self) -> bool {
-        self.jit_kernel.is_scalar()
-    }
-
-    /// Get the SIMD lane count
-    fn lanes(&self) -> usize {
-        self.jit_kernel.lanes()
     }
 
     /// Check every source this kernel reads against the array supplied for it.
@@ -414,106 +505,12 @@ impl BaseKernel {
             .map(|arr| (arr.strides()[0] * std::mem::size_of::<f64>() as isize) as usize)
             .collect();
 
-        let resolved_indices: Vec<Vec<usize>> = self.bytecode.static_load_resolved().to_vec();
-        let resolved_ptrs: Vec<*const usize> =
-            resolved_indices.iter().map(|v| v.as_ptr()).collect();
-
         StaticSourceData {
             sources,
             source_ptrs,
-            resolved_indices,
-            resolved_ptrs,
             strides,
         }
     }
-
-    /// Compute one timestamp into `slice`.
-    ///
-    /// # Safety
-    /// - `ctx` holds valid pointers
-    /// - `slice` has the shape (num_features, dimensionality) and is contiguous
-    unsafe fn execute_timestep(
-        &self,
-        ctx: &mut JitContext,
-        slice: &mut ndarray::ArrayViewMut2<f64>,
-    ) {
-        // A kernel with caches is one function that computes all features.
-        if let Some(execute_all) = self.jit_kernel.execute_all() {
-            // SAFETY: `execute_all` writes num_features * dimensionality values. The
-            // caller guarantees a valid context and a contiguous slice of that size.
-            unsafe {
-                execute_all(ctx as *mut JitContext, slice.as_mut_ptr());
-            }
-            return;
-        }
-
-        let n_feats = self.num_features;
-        let is_scalar = self.is_scalar();
-        let lanes = self.lanes();
-        let num_batches = n_feats.div_ceil(lanes);
-        let full_batches = n_feats / lanes;
-
-        let mut out_xs = AlignedF64x4([0.0f64; 4]);
-        let mut out_ys = AlignedF64x4([0.0f64; 4]);
-
-        for batch in 0..full_batches {
-            ctx.k_base = batch * lanes;
-
-            // SAFETY: the context is valid, and the batch lies below num_features.
-            unsafe {
-                self.jit_kernel
-                    .execute_full(ctx, &mut out_xs.0, &mut out_ys.0);
-            }
-
-            if is_scalar {
-                for i in 0..lanes {
-                    slice[[ctx.k_base + i, 0]] = out_xs.0[i];
-                }
-            } else {
-                for i in 0..lanes {
-                    slice[[ctx.k_base + i, 0]] = out_xs.0[i];
-                    slice[[ctx.k_base + i, 1]] = out_ys.0[i];
-                }
-            }
-        }
-
-        if full_batches < num_batches {
-            ctx.k_base = full_batches * lanes;
-
-            // SAFETY: the context is valid.
-            unsafe {
-                self.jit_kernel
-                    .execute_partial(ctx, &mut out_xs.0, &mut out_ys.0);
-            }
-
-            let remaining = n_feats - ctx.k_base;
-            if is_scalar {
-                for i in 0..remaining {
-                    slice[[ctx.k_base + i, 0]] = out_xs.0[i];
-                }
-            } else {
-                for i in 0..remaining {
-                    slice[[ctx.k_base + i, 0]] = out_xs.0[i];
-                    slice[[ctx.k_base + i, 1]] = out_ys.0[i];
-                }
-            }
-        }
-    }
-}
-
-// ============================================================================
-// prepare_select_resolved
-// ============================================================================
-
-/// Turn the tables of a select into bytes and the addresses the compiled code
-/// reads them from. The addresses are valid as long as the bytes live.
-fn prepare_select_resolved(source: &[Vec<bool>]) -> (Vec<Vec<u8>>, Vec<*const u8>) {
-    let data: Vec<Vec<u8>> = source
-        .iter()
-        .map(|resolved| resolved.iter().map(|&b| b as u8).collect())
-        .collect();
-    let ptrs: Vec<*const u8> = data.iter().map(|v| v.as_ptr()).collect();
-    (data, ptrs)
 }
 
 // ============================================================================
@@ -551,8 +548,8 @@ where
 
 /// Compiled kernel for temporal data.
 ///
-/// It runs once per timestamp, in parallel over the timestamps, and computes the
-/// features in batches of one vector.
+/// It runs once per timestamp, in parallel over the timestamps, and computes several
+/// features at once.
 pub struct Kernel {
     base: BaseKernel,
     /// Required temporal source names
@@ -582,7 +579,7 @@ impl Kernel {
         dimensionality: usize,
         required_sources: Vec<String>,
         required_static_sources: Vec<String>,
-    ) -> Result<Self, super::jit::JitError> {
+    ) -> Result<Self, JitError> {
         let base = BaseKernel::new(root, num_features, dimensionality)?;
 
         Ok(Self {
@@ -601,7 +598,7 @@ impl Kernel {
         required_sources: Vec<String>,
         required_static_sources: Vec<String>,
         ast: Arc<LogicalNode>,
-    ) -> Result<Self, super::jit::JitError> {
+    ) -> Result<Self, JitError> {
         let base = BaseKernel::new(root, num_features, dimensionality)?;
 
         Ok(Self {
@@ -626,7 +623,7 @@ impl Kernel {
         compiled: CompiledExpression,
         required_sources: Vec<String>,
         required_static_sources: Vec<String>,
-    ) -> Result<Self, super::jit::JitError> {
+    ) -> Result<Self, JitError> {
         let source_idx_map = number_sources(&required_sources, SlotKind::Source)?;
         let static_source_idx_map =
             number_sources(&required_static_sources, SlotKind::StaticSource)?;
@@ -647,7 +644,7 @@ impl Kernel {
         required_sources: Vec<String>,
         required_static_sources: Vec<String>,
         ast: Arc<LogicalNode>,
-    ) -> Result<Self, super::jit::JitError> {
+    ) -> Result<Self, JitError> {
         let source_idx_map = number_sources(&required_sources, SlotKind::Source)?;
         let static_source_idx_map =
             number_sources(&required_static_sources, SlotKind::StaticSource)?;
@@ -800,107 +797,25 @@ impl Kernel {
         let source_ptrs_ptr = source_ptrs.as_ptr() as usize;
         let source_strides_ptr = source_strides.as_ptr() as usize;
         let static_source_ptrs_ptr = static_data.source_ptrs.as_ptr() as usize;
-        let static_load_resolved_ptrs_ptr = static_data.resolved_ptrs.as_ptr() as usize;
         let static_source_strides_ptr = static_data.strides.as_ptr() as usize;
 
-        if self.base.jit_kernel.execute_all().is_some() {
-            // `execute_all` fills the null fields, `k_base` and `num_features` for each
-            // cache and for the main expression.
-
-            let base = &self.base;
-
-            dispatch_parallel(output, at, |t, slice| {
-                let mut ctx = unsafe {
-                    JitContext::new(
-                        t,
-                        0, // k_base
-                        source_ptrs_ptr as *const *const f64,
-                        t_len,
-                        std::ptr::null(), // load_resolved
-                        std::ptr::null(), // shift_resolved
-                        0,                // num_features
-                        source_strides_ptr as *const SourceStrides,
-                        static_source_ptrs_ptr as *const *const f64,
-                        std::ptr::null(), // static_load_resolved
-                        static_source_strides_ptr as *const usize,
-                        std::ptr::null(), // concat_select_resolved
-                        std::ptr::null(), // flatten_select_resolved
-                        std::ptr::null(), // abs_select_resolved
-                        std::ptr::null(), // cache_ptrs
-                    )
-                };
-
-                unsafe {
-                    base.execute_timestep(&mut ctx, slice);
-                }
-            });
-        } else {
-            let load_resolved_data: Vec<Vec<LoadResolved>> = self
-                .base
-                .bytecode
-                .load_resolved()
-                .iter()
-                .map(|resolved| {
-                    resolved
-                        .iter()
-                        .map(|&(n_idx, shift)| LoadResolved { n_idx, shift })
-                        .collect()
-                })
-                .collect();
-
-            let load_resolved_ptrs: Vec<*const LoadResolved> =
-                load_resolved_data.iter().map(|v| v.as_ptr()).collect();
-            let shift_resolved_ptrs: Vec<*const f64> = self
-                .base
-                .bytecode
-                .shift_resolved()
-                .iter()
-                .map(|v| v.as_ptr())
-                .collect();
-
-            // Each `_` value owns what the addresses beside it point to.
-            let (_concat_select_resolved_data, concat_select_resolved_ptrs) =
-                prepare_select_resolved(self.base.bytecode.concat_select_resolved());
-            let (_flatten_select_resolved_data, flatten_select_resolved_ptrs) =
-                prepare_select_resolved(self.base.bytecode.flatten_select_resolved());
-            let (_abs_select_resolved_data, abs_select_resolved_ptrs) =
-                prepare_select_resolved(self.base.bytecode.abs_select_resolved());
-
-            // Numbers like those above: these arrays must live as long.
-            let load_resolved_ptrs_ptr = load_resolved_ptrs.as_ptr() as usize;
-            let shift_resolved_ptrs_ptr = shift_resolved_ptrs.as_ptr() as usize;
-            let concat_select_resolved_ptrs_ptr = concat_select_resolved_ptrs.as_ptr() as usize;
-            let flatten_select_resolved_ptrs_ptr = flatten_select_resolved_ptrs.as_ptr() as usize;
-            let abs_select_resolved_ptrs_ptr = abs_select_resolved_ptrs.as_ptr() as usize;
-
-            let base = &self.base;
-
-            dispatch_parallel(output, at, |t, slice| {
-                let mut ctx = unsafe {
-                    JitContext::new(
-                        t,
-                        0,
-                        source_ptrs_ptr as *const *const f64,
-                        t_len,
-                        load_resolved_ptrs_ptr as *const *const LoadResolved,
-                        shift_resolved_ptrs_ptr as *const *const f64,
-                        n_feats,
-                        source_strides_ptr as *const SourceStrides,
-                        static_source_ptrs_ptr as *const *const f64,
-                        static_load_resolved_ptrs_ptr as *const *const usize,
-                        static_source_strides_ptr as *const usize,
-                        concat_select_resolved_ptrs_ptr as *const *const u8,
-                        flatten_select_resolved_ptrs_ptr as *const *const u8,
-                        abs_select_resolved_ptrs_ptr as *const *const u8,
-                        std::ptr::null(), // cache_ptrs
-                    )
-                };
-
-                unsafe {
-                    base.execute_timestep(&mut ctx, slice);
-                }
-            });
-        }
+        let jit_kernel = &self.base.jit_kernel;
+        dispatch_parallel(output, at, |t, slice| {
+            // SAFETY: `check_programs` accepted the reads and the width of the values, and
+            // `check_sources` the shapes of the arrays, which live until `dispatch_parallel`
+            // returns. `slice` is a row of `output`, whose shape and layout are checked above.
+            unsafe {
+                let mut ctx = JitContext::new(
+                    t,
+                    source_ptrs_ptr as *const *const f64,
+                    t_len,
+                    source_strides_ptr as *const SourceStrides,
+                    static_source_ptrs_ptr as *const *const f64,
+                    static_source_strides_ptr as *const usize,
+                );
+                jit_kernel.execute_all(&mut ctx, slice.as_mut_ptr());
+            }
+        });
 
         Ok(())
     }
@@ -943,6 +858,12 @@ impl Kernel {
         self.ast.as_ref()
     }
 
+    /// Instructions times lanes, over all batches of a timestamp.
+    #[cfg(test)]
+    pub(crate) fn evaluated_values(&self) -> usize {
+        self.base.jit_kernel.evaluated_values
+    }
+
     /// Get reference to the bytecode (for debugging/testing).
     pub fn bytecode(&self) -> &ByteCode {
         self.base.bytecode()
@@ -979,8 +900,8 @@ impl StaticKernel {
         num_features: usize,
         dimensionality: usize,
         required_static_sources: Vec<String>,
-    ) -> Result<Self, super::jit::JitError> {
-        let base = BaseKernel::new(root, num_features, dimensionality)?;
+    ) -> Result<Self, JitError> {
+        let base = BaseKernel::new(root, num_features, dimensionality)?.without_time()?;
 
         Ok(Self {
             base,
@@ -996,8 +917,8 @@ impl StaticKernel {
         dimensionality: usize,
         required_static_sources: Vec<String>,
         ast: Arc<LogicalNode>,
-    ) -> Result<Self, super::jit::JitError> {
-        let base = BaseKernel::new(root, num_features, dimensionality)?;
+    ) -> Result<Self, JitError> {
+        let base = BaseKernel::new(root, num_features, dimensionality)?.without_time()?;
 
         Ok(Self {
             base,
@@ -1018,12 +939,13 @@ impl StaticKernel {
     pub fn with_caches(
         compiled: CompiledExpression,
         required_static_sources: Vec<String>,
-    ) -> Result<Self, super::jit::JitError> {
+    ) -> Result<Self, JitError> {
         let source_idx_map = std::collections::HashMap::new();
         let static_source_idx_map =
             number_sources(&required_static_sources, SlotKind::StaticSource)?;
 
-        let base = BaseKernel::with_caches(compiled, source_idx_map, static_source_idx_map)?;
+        let base = BaseKernel::with_caches(compiled, source_idx_map, static_source_idx_map)?
+            .without_time()?;
 
         Ok(Self {
             base,
@@ -1037,12 +959,13 @@ impl StaticKernel {
         compiled: CompiledExpression,
         required_static_sources: Vec<String>,
         ast: Arc<LogicalNode>,
-    ) -> Result<Self, super::jit::JitError> {
+    ) -> Result<Self, JitError> {
         let source_idx_map = std::collections::HashMap::new();
         let static_source_idx_map =
             number_sources(&required_static_sources, SlotKind::StaticSource)?;
 
-        let base = BaseKernel::with_caches(compiled, source_idx_map, static_source_idx_map)?;
+        let base = BaseKernel::with_caches(compiled, source_idx_map, static_source_idx_map)?
+            .without_time()?;
 
         Ok(Self {
             base,
@@ -1090,70 +1013,21 @@ impl StaticKernel {
 
         let mut result = Array2::<f64>::zeros((n_feats, dim));
 
-        let empty_source_ptrs: Vec<*const f64> = Vec::new();
-        let empty_source_strides: Vec<SourceStrides> = Vec::new();
-
-        if self.base.jit_kernel.execute_all().is_some() {
-            // `execute_all` fills the null fields, `k_base` and `num_features` for each
-            // cache and for the main expression.
-            let mut ctx = unsafe {
-                JitContext::new(
-                    0, // t
-                    0, // k_base
-                    empty_source_ptrs.as_ptr(),
-                    1,                // t_len
-                    std::ptr::null(), // load_resolved
-                    std::ptr::null(), // shift_resolved
-                    0,                // num_features
-                    empty_source_strides.as_ptr(),
-                    static_data.source_ptrs.as_ptr(),
-                    std::ptr::null(), // static_load_resolved
-                    static_data.strides.as_ptr(),
-                    std::ptr::null(), // concat_select_resolved
-                    std::ptr::null(), // flatten_select_resolved
-                    std::ptr::null(), // abs_select_resolved
-                    std::ptr::null(), // cache_ptrs
-                )
-            };
-
-            unsafe {
-                self.base.execute_timestep(&mut ctx, &mut result.view_mut());
-            }
-        } else {
-            let empty_load_resolved_ptrs: Vec<*const LoadResolved> = Vec::new();
-            let empty_shift_resolved_ptrs: Vec<*const f64> = Vec::new();
-
-            // Each `_` value owns what the addresses beside it point to.
-            let (_concat_select_resolved_data, concat_select_resolved_ptrs) =
-                prepare_select_resolved(self.base.bytecode.concat_select_resolved());
-            let (_flatten_select_resolved_data, flatten_select_resolved_ptrs) =
-                prepare_select_resolved(self.base.bytecode.flatten_select_resolved());
-            let (_abs_select_resolved_data, abs_select_resolved_ptrs) =
-                prepare_select_resolved(self.base.bytecode.abs_select_resolved());
-
-            let mut ctx = unsafe {
-                JitContext::new(
-                    0, // t
-                    0, // k_base
-                    empty_source_ptrs.as_ptr(),
-                    1, // t_len
-                    empty_load_resolved_ptrs.as_ptr(),
-                    empty_shift_resolved_ptrs.as_ptr(),
-                    n_feats,
-                    empty_source_strides.as_ptr(),
-                    static_data.source_ptrs.as_ptr(),
-                    static_data.resolved_ptrs.as_ptr(),
-                    static_data.strides.as_ptr(),
-                    concat_select_resolved_ptrs.as_ptr(),
-                    flatten_select_resolved_ptrs.as_ptr(),
-                    abs_select_resolved_ptrs.as_ptr(),
-                    std::ptr::null(), // cache_ptrs
-                )
-            };
-
-            unsafe {
-                self.base.execute_timestep(&mut ctx, &mut result.view_mut());
-            }
+        // SAFETY: `without_time` refused temporal sources, and `check_programs` accepted the
+        // reads and the width of the values. `validate_sources` accepted the shapes of the
+        // arrays, which live until the end of this function.
+        unsafe {
+            let mut ctx = JitContext::new(
+                0,
+                std::ptr::null(),
+                1,
+                std::ptr::null(),
+                static_data.source_ptrs.as_ptr(),
+                static_data.strides.as_ptr(),
+            );
+            self.base
+                .jit_kernel
+                .execute_all(&mut ctx, result.as_mut_ptr());
         }
 
         Ok(result)

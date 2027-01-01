@@ -6,8 +6,9 @@
 //! ## Core Principles
 //!
 //! 1. **Lazy evaluation**: Operations build a graph. `compute()` computes it.
-//! 2. **One kernel**: A graph is compiled to one native function, without arrays for
-//!    intermediate results.
+//! 2. **One kernel**: A graph is compiled to native code that computes one timestamp.
+//!    Features with the same instructions share small functions, which compute
+//!    several of them at once. Only caches store intermediate results in arrays.
 //! 3. **One feature axis**: The pairs of a cross product are features one after
 //!    the other.
 //! 4. **Checked types**: Points, vectors and scalars are different types, and so are

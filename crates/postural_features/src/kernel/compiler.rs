@@ -1486,7 +1486,8 @@ pub(crate) fn offset_multiplicity(root: &Arc<LogicalNode>) -> OffsetMultiplicity
 /// The time offsets each cache buffer holds.
 ///
 /// A cache buffer contains a single timestamp. A cache under a shift is computed
-/// once per offset it is read at, and its buffer has an entry for each.
+/// once per offset it is read at, and its bytecode has an entry for each. The
+/// compiled code computes the entries that something reads, see `divide_kernel`.
 ///
 /// The offsets of a cache are the sums of the shifts on every path from the root to
 /// it, sorted and without duplicates. The position of an offset is where a read

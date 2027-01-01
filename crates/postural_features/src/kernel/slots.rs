@@ -44,7 +44,7 @@ mod tests {
     use crate::types::Point;
 
     #[test]
-    fn sums_the_main_program_and_every_cache_section() {
+    fn sums_the_main_program_and_every_cache() {
         let pose = ExprBuilder::<Point>::new("pose", 4);
         let anchor = ExprBuilder::<Point>::new("pose", 4)
             .select(&[0])

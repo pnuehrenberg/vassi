@@ -1,7 +1,7 @@
 //! Generates native code from bytecode with LLVM.
 //!
-//! The code computes as many features at once as a vector has lanes, see
-//! `simd::SimdConfig`.
+//! The code computes the features of a section in batches with a lane for each. A full
+//! batch has the lanes of `simd::SimdConfig`.
 
 mod compiler;
 mod emit_ops;
@@ -12,30 +12,29 @@ mod select;
 pub(crate) mod simd;
 pub(crate) mod utils;
 
-pub use compiler::{JitCompiler, JitError};
-pub use kernel::JitKernel;
+pub(crate) use compiler::JitCompiler;
+pub use compiler::JitError;
+pub(crate) use kernel::JitKernel;
 
 /// Byte offsets of the fields of JitContext, for the generated code.
-pub mod ctx_offsets {
+mod ctx_offsets {
     pub const T: usize = 0;
     pub const K_BASE: usize = 8;
     pub const SOURCES: usize = 16;
     pub const T_LEN: usize = 24;
     pub const LOAD_RESOLVED: usize = 32;
     pub const SHIFT_RESOLVED: usize = 40;
-    pub const NUM_FEATURES: usize = 48;
-    pub const SOURCE_STRIDES: usize = 56;
-    pub const STATIC_SOURCES: usize = 64;
-    pub const STATIC_LOAD_RESOLVED: usize = 72;
-    pub const STATIC_SOURCE_STRIDES: usize = 80;
-    pub const CONCAT_SELECT_RESOLVED: usize = 88;
-    pub const FLATTEN_SELECT_RESOLVED: usize = 96;
-    pub const ABS_SELECT_RESOLVED: usize = 104;
-    pub const CACHE_PTRS: usize = 112;
+    pub const SOURCE_STRIDES: usize = 48;
+    pub const STATIC_SOURCES: usize = 56;
+    pub const STATIC_LOAD_RESOLVED: usize = 64;
+    pub const STATIC_SOURCE_STRIDES: usize = 72;
+    pub const FLATTEN_SELECT_RESOLVED: usize = 80;
+    pub const ABS_SELECT_RESOLVED: usize = 88;
+    pub const CACHE_PTRS: usize = 96;
 }
 
 /// Sizes and field offsets of the other structs the generated code reads.
-pub mod struct_layout {
+mod struct_layout {
     pub const LOAD_RESOLVED_SIZE: usize = 16;
     pub const LOAD_RESOLVED_SHIFT_OFFSET: usize = 8;
     pub const SOURCE_STRIDES_SIZE: usize = 16;
@@ -43,14 +42,15 @@ pub mod struct_layout {
     pub const COORD_Y_OFFSET: usize = 8;
 }
 
-/// What the generated code gets for each batch of features of a timestamp.
+/// What the generated code gets for a timestamp.
 ///
-/// All pointers must remain valid for the duration of the call.
+/// `execute_all` stores the batch, the tables and the cache buffers in it. The feature
+/// `k` of a table is a feature of the section that is computed.
 #[repr(C)]
-pub struct JitContext {
+pub(crate) struct JitContext {
     /// Timestamp to compute
     pub t: usize,
-    /// First feature of the batch
+    /// First feature of the batch, counted in its section
     pub k_base: usize,
     /// Address of each source. A source has the shape T×N×2, or T×N×1 for scalars
     pub sources: *const *const f64,
@@ -60,8 +60,6 @@ pub struct JitContext {
     pub load_resolved: *const *const LoadResolved,
     /// `shift_resolved[shift_idx][k]`: the time span the feature k is divided by
     pub shift_resolved: *const *const f64,
-    /// Number of features, which bounds the last batch
-    pub num_features: usize,
     /// `source_strides[source_idx]`
     pub source_strides: *const SourceStrides,
     /// Address of each static source. A source has the shape N×2, or N×1 for scalars
@@ -70,8 +68,6 @@ pub struct JitContext {
     pub static_load_resolved: *const *const usize,
     /// `static_source_strides[source_idx]`: stride of the point axis, in bytes
     pub static_source_strides: *const usize,
-    /// `concat_select_resolved[select_idx][k]`: 1 where the feature k comes from the left operand
-    pub concat_select_resolved: *const *const u8,
     /// `flatten_select_resolved[select_idx][k]`: 1 for x, 0 for y
     pub flatten_select_resolved: *const *const u8,
     /// `abs_select_resolved[select_idx][k]`: 1 where the absolute value is taken
@@ -84,7 +80,7 @@ pub struct JitContext {
 /// What a load reads for one feature.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct LoadResolved {
+pub(crate) struct LoadResolved {
     /// Point of the source
     pub n_idx: usize,
     /// Time shift
@@ -94,7 +90,7 @@ pub struct LoadResolved {
 /// Strides of a source, in bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct SourceStrides {
+pub(crate) struct SourceStrides {
     /// Stride of the time axis
     pub t_stride: usize,
     /// Stride of the point axis
@@ -102,44 +98,32 @@ pub struct SourceStrides {
 }
 
 impl JitContext {
-    /// Create a new JIT context.
+    /// The context of the timestamp `t`, with the sources.
     ///
     /// # Safety
     /// All pointers must be valid and remain valid for the lifetime of the context.
-    #[allow(clippy::too_many_arguments)]
-    pub unsafe fn new(
+    pub(crate) unsafe fn new(
         t: usize,
-        k_base: usize,
         sources: *const *const f64,
         t_len: usize,
-        load_resolved: *const *const LoadResolved,
-        shift_resolved: *const *const f64,
-        num_features: usize,
         source_strides: *const SourceStrides,
         static_sources: *const *const f64,
-        static_load_resolved: *const *const usize,
         static_source_strides: *const usize,
-        concat_select_resolved: *const *const u8,
-        flatten_select_resolved: *const *const u8,
-        abs_select_resolved: *const *const u8,
-        cache_ptrs: *const *const f64,
     ) -> Self {
         Self {
             t,
-            k_base,
+            k_base: 0,
             sources,
             t_len,
-            load_resolved,
-            shift_resolved,
-            num_features,
+            load_resolved: std::ptr::null(),
+            shift_resolved: std::ptr::null(),
             source_strides,
             static_sources,
-            static_load_resolved,
+            static_load_resolved: std::ptr::null(),
             static_source_strides,
-            concat_select_resolved,
-            flatten_select_resolved,
-            abs_select_resolved,
-            cache_ptrs,
+            flatten_select_resolved: std::ptr::null(),
+            abs_select_resolved: std::ptr::null(),
+            cache_ptrs: std::ptr::null(),
         }
     }
 }
@@ -151,7 +135,7 @@ mod tests {
 
     #[test]
     fn test_jit_context_size() {
-        assert_eq!(std::mem::size_of::<JitContext>(), 8 * 15);
+        assert_eq!(std::mem::size_of::<JitContext>(), 8 * 13);
     }
 
     #[test]
@@ -180,10 +164,6 @@ mod tests {
             offset_of!(JitContext, shift_resolved)
         );
         assert_eq!(
-            ctx_offsets::NUM_FEATURES,
-            offset_of!(JitContext, num_features)
-        );
-        assert_eq!(
             ctx_offsets::SOURCE_STRIDES,
             offset_of!(JitContext, source_strides)
         );
@@ -198,10 +178,6 @@ mod tests {
         assert_eq!(
             ctx_offsets::STATIC_SOURCE_STRIDES,
             offset_of!(JitContext, static_source_strides)
-        );
-        assert_eq!(
-            ctx_offsets::CONCAT_SELECT_RESOLVED,
-            offset_of!(JitContext, concat_select_resolved)
         );
         assert_eq!(
             ctx_offsets::FLATTEN_SELECT_RESOLVED,

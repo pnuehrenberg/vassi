@@ -771,14 +771,14 @@ impl OpNode {
                     k_context,
                 );
 
-                // Its values for k >= left_cardinality are discarded.
+                // No result depends on its values for k >= left_cardinality.
                 k_context.push(KTransform::ConcatenateLeft {
                     left_cardinality: *left_cardinality,
                 });
                 left.emit_bytecode(ctx, k_context);
                 k_context.pop();
 
-                // Its values for k < left_cardinality are discarded.
+                // No result depends on its values for k < left_cardinality.
                 k_context.push(KTransform::ConcatenateRight {
                     left_cardinality: *left_cardinality,
                 });

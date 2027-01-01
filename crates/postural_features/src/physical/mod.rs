@@ -3,6 +3,7 @@
 pub mod bytecode;
 mod index_mapper;
 mod op_node;
+mod section;
 
 pub use bytecode::{
     ByteCode, BytecodeError, Instruction, ResolvedRowMask, ShiftArityMismatch, SlotCounts,
@@ -12,3 +13,4 @@ pub use bytecode::{
 };
 pub use index_mapper::IndexMapper;
 pub use op_node::{CacheSlot, OpNode};
+pub(crate) use section::{Section, divide_kernel};

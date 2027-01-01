@@ -29,16 +29,6 @@ pub(super) struct SourceLayout<'ctx> {
     pub is_scalar: bool,
 }
 
-/// Whether the lanes of a batch are checked against the number of features.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LoadMode {
-    /// Every lane has a feature: `k_base + lanes <= num_features`.
-    Full,
-    /// The last batch of `num_features % lanes` features. The lanes past the
-    /// last feature load that feature again, and no result is read from them.
-    Partial,
-}
-
 // ============================================================================
 // Main Load Functions
 // ============================================================================
@@ -66,7 +56,6 @@ pub(super) fn emit_load_value<'ctx>(
     is_sequential: bool,
     constant_shift: Option<i32>,
     is_scalar: bool,
-    load_mode: LoadMode,
     lanes: u32,
 ) -> JitStackValue<'ctx> {
     let context = env.context;
@@ -93,11 +82,6 @@ pub(super) fn emit_load_value<'ctx>(
     } else {
         // Not read: no table is used.
         ptr_type.const_null()
-    };
-    let num_features = if load_mode == LoadMode::Partial {
-        load_ctx_field(context, builder, ctx_ptr, ctx_offsets::NUM_FEATURES)
-    } else {
-        i64_type.const_zero() // not read in Full mode
     };
     let source_strides = load_ctx_ptr_field(context, builder, ctx_ptr, ctx_offsets::SOURCE_STRIDES);
 
@@ -186,7 +170,7 @@ pub(super) fn emit_load_value<'ctx>(
     let mut ys_vals = Vec::with_capacity(lanes as usize);
 
     for i in 0..lanes {
-        let k = lane_feature(env, k_base, i, num_features, load_mode);
+        let k = lane_feature(env, k_base, i);
 
         let n_idx = if is_sequential {
             k
@@ -288,7 +272,6 @@ pub(super) fn emit_load_shift_value<'ctx>(
     env: &LlvmEnv<'_, 'ctx>,
     ctx_ptr: PointerValue<'ctx>,
     shift_idx: usize,
-    load_mode: LoadMode,
     lanes: u32,
 ) -> JitStackValue<'ctx> {
     let LlvmEnv { context, builder } = *env;
@@ -298,11 +281,6 @@ pub(super) fn emit_load_shift_value<'ctx>(
 
     let k_base = load_ctx_field(context, builder, ctx_ptr, ctx_offsets::K_BASE);
     let shift_resolved = load_ctx_ptr_field(context, builder, ctx_ptr, ctx_offsets::SHIFT_RESOLVED);
-    let num_features = if load_mode == LoadMode::Partial {
-        load_ctx_field(context, builder, ctx_ptr, ctx_offsets::NUM_FEATURES)
-    } else {
-        i64_type.const_zero() // not read in Full mode
-    };
 
     // shift_resolved[shift_idx]
     let resolved_ptr_ptr = unsafe {
@@ -323,7 +301,7 @@ pub(super) fn emit_load_shift_value<'ctx>(
     let mut vals = Vec::with_capacity(lanes as usize);
 
     for i in 0..lanes {
-        let k = lane_feature(env, k_base, i, num_features, load_mode);
+        let k = lane_feature(env, k_base, i);
 
         let value_ptr = unsafe {
             builder
@@ -353,7 +331,6 @@ pub(super) fn emit_load_static_value<'ctx>(
     load_idx: usize,
     source_idx: usize,
     is_scalar: bool,
-    load_mode: LoadMode,
     lanes: u32,
 ) -> JitStackValue<'ctx> {
     let LlvmEnv { context, builder } = *env;
@@ -371,11 +348,6 @@ pub(super) fn emit_load_static_value<'ctx>(
         ctx_ptr,
         ctx_offsets::STATIC_SOURCE_STRIDES,
     );
-    let num_features = if load_mode == LoadMode::Partial {
-        load_ctx_field(context, builder, ctx_ptr, ctx_offsets::NUM_FEATURES)
-    } else {
-        i64_type.const_zero()
-    };
 
     // static_sources[source_idx]
     let source_ptr_ptr = unsafe {
@@ -429,7 +401,7 @@ pub(super) fn emit_load_static_value<'ctx>(
     let mut ys = Vec::with_capacity(lanes as usize);
 
     for i in 0..lanes {
-        let k = lane_feature(env, k_base, i, num_features, load_mode);
+        let k = lane_feature(env, k_base, i);
 
         // static_load_resolved[load_idx][k]
         let n_idx_ptr = unsafe {
@@ -526,7 +498,6 @@ pub(super) fn emit_load_cache_value<'ctx>(
     is_scalar: bool,
     is_sequential: bool,
     resolved_global: PointerValue<'ctx>,
-    load_mode: LoadMode,
     lanes: u32,
 ) -> JitStackValue<'ctx> {
     let LlvmEnv { context, builder } = *env;
@@ -536,11 +507,6 @@ pub(super) fn emit_load_cache_value<'ctx>(
 
     let k_base = load_ctx_field(context, builder, ctx_ptr, ctx_offsets::K_BASE);
     let cache_ptrs = load_ctx_ptr_field(context, builder, ctx_ptr, ctx_offsets::CACHE_PTRS);
-    let num_features = if load_mode == LoadMode::Partial {
-        load_ctx_field(context, builder, ctx_ptr, ctx_offsets::NUM_FEATURES)
-    } else {
-        i64_type.const_zero() // not read in Full mode
-    };
 
     // cache_ptrs[cache_idx * 2]
     let xs_ptr_ptr = unsafe {
@@ -584,7 +550,7 @@ pub(super) fn emit_load_cache_value<'ctx>(
     let mut ys_vals = Vec::with_capacity(lanes as usize);
 
     for i in 0..lanes {
-        let k = lane_feature(env, k_base, i, num_features, load_mode);
+        let k = lane_feature(env, k_base, i);
 
         let cache_k = if is_sequential {
             k
@@ -771,71 +737,37 @@ fn emit_clamped_load<'ctx>(
     load_coord_at_address(env, layout, clamped_i64, n_idx)
 }
 
-/// The feature a lane loads for.
-///
-/// A lane of a partial batch past the last feature loads for the last one,
-/// which keeps every index it computes inside the table and the source it
-/// addresses. Every operation works on each lane alone, and only the lanes with
-/// a feature of their own reach a result.
-fn lane_feature<'ctx>(
+/// Load the place of each lane in the output of the program, from the table of a section.
+pub(super) fn emit_load_places<'ctx>(
+    env: &LlvmEnv<'_, 'ctx>,
+    ctx_ptr: PointerValue<'ctx>,
+    table: PointerValue<'ctx>,
+    lanes: u32,
+) -> Vec<IntValue<'ctx>> {
+    let LlvmEnv { context, builder } = *env;
+    let i64_type = context.i64_type();
+    let k_base = load_ctx_field(context, builder, ctx_ptr, ctx_offsets::K_BASE);
+    (0..lanes)
+        .map(|lane| {
+            let k = lane_feature(env, k_base, lane);
+            // SAFETY: the table has an entry for each feature of the section.
+            let entry = unsafe { builder.build_gep(i64_type, table, &[k], "place_ptr") };
+            builder
+                .build_load(i64_type, entry.unwrap(), "place")
+                .unwrap()
+                .into_int_value()
+        })
+        .collect()
+}
+
+/// The feature of a lane.
+pub(super) fn lane_feature<'ctx>(
     env: &LlvmEnv<'_, 'ctx>,
     k_base: IntValue<'ctx>,
     lane: u32,
-    num_features: IntValue<'ctx>,
-    load_mode: LoadMode,
 ) -> IntValue<'ctx> {
     let offset = env.context.i64_type().const_int(lane as u64, false);
-    let k = env
-        .builder
+    env.builder
         .build_int_add(k_base, offset, &format!("k_{lane}"))
-        .unwrap();
-    clamp_k_for_partial_mode(env.context, env.builder, k, num_features, load_mode)
-}
-
-/// The feature whose table entries a lane reads.
-///
-/// In a partial batch `k` can be past the last feature, and the last feature
-/// takes its place. In a full batch `k` is returned unchanged.
-pub(super) fn clamp_k_for_partial_mode<'ctx>(
-    context: &'ctx Context,
-    builder: &Builder<'ctx>,
-    k: IntValue<'ctx>,
-    num_features: IntValue<'ctx>,
-    load_mode: LoadMode,
-) -> IntValue<'ctx> {
-    if load_mode == LoadMode::Full {
-        return k;
-    }
-
-    let i64_type = context.i64_type();
-    let one = i64_type.const_int(1, false);
-    // At least 1: the subtraction must not wrap.
-    let safe_nf = builder
-        .build_select(
-            builder
-                .build_int_compare(
-                    IntPredicate::UGT,
-                    num_features,
-                    i64_type.const_zero(),
-                    "nf_gt_zero",
-                )
-                .unwrap(),
-            num_features,
-            one,
-            "nf_at_least_one",
-        )
         .unwrap()
-        .into_int_value();
-    let max_k = builder.build_int_sub(safe_nf, one, "max_k").unwrap();
-    builder
-        .build_select(
-            builder
-                .build_int_compare(IntPredicate::ULT, k, num_features, "k_lt_max")
-                .unwrap(),
-            k,
-            max_k,
-            "k_clamped",
-        )
-        .unwrap()
-        .into_int_value()
 }

@@ -6,6 +6,7 @@
 mod common;
 
 use common::{EPSILON, make_static_test_data, make_test_data};
+use ndarray::{Array2, Axis};
 use postural_features::builder::{
     ExprBuilder, StaticPoint, cached_point, cached_scalar, cached_static_point,
     cached_static_scalar, cached_static_vector, cached_vector,
@@ -166,6 +167,34 @@ fn test_cache_static() {
     assert_eq!(output.shape(), &[5, 1]); // 3 + 1 + 1
 }
 
+/// A cache computes the entries that are read, also at other rows and by another cache.
+/// Each reader gets the entry that it names.
+#[test]
+fn a_cache_read_in_part_gives_each_reader_its_entry() {
+    // The value of the feature k at the row t is 10 * t + k.
+    let data = Array2::from_shape_fn((8, 9), |(t, k)| (10 * t + k) as f64);
+    let inputs = InputData::new().add_scalar("s", data.view()).unwrap();
+
+    let cached = ExprBuilder::<Scalar>::new("s", 9).cache("cached");
+    let doubled = cached.multiply(2.0).unwrap().cache("doubled");
+    let moved = cached
+        .shift(&[-1, 0, 2], BroadcastMode::Cross)
+        .unwrap()
+        .finalize_shift(FillMode::Constant(0.0));
+    let kernel = concatenate([
+        &cached.select(&[7, 2]).unwrap(),
+        &doubled.select(&[3, 8]).unwrap(),
+        // The feature 0 one row before, and the feature 1 two rows later.
+        &moved.select(&[0, 5]).unwrap(),
+    ])
+    .compile()
+    .unwrap();
+
+    let output = kernel.compute(&inputs, None).unwrap();
+    let row: Vec<f64> = output.index_axis(Axis(0), 4).iter().copied().collect();
+    assert_eq!(row, [47.0, 42.0, 86.0, 96.0, 30.0, 61.0]);
+}
+
 #[test]
 fn test_cache_error_missing() {
     // CacheLoad without matching Cache should fail at compile time
@@ -256,7 +285,7 @@ fn test_cache_error_circular() {
 }
 
 #[test]
-fn a_fill_above_a_cache_reaches_the_cache_section() {
+fn a_fill_above_a_cache_reaches_the_program_of_the_cache() {
     let data = make_test_data(8, 4);
     let inputs = InputData::new().add("pose", data.view()).expect("add");
 

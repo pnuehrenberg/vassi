@@ -11,6 +11,7 @@ use crate::primitives::{FillMode, OpType, Reach};
 use super::IndexMapper;
 use super::OpNode;
 use super::op_node::CacheSlot;
+use super::section::Stretch;
 
 // ============================================================================
 // Instructions
@@ -176,6 +177,25 @@ impl Instruction {
         }
     }
 
+    /// The index of the table entry that has a value for each feature, if there is one.
+    fn table_index(&self) -> Option<u32> {
+        match *self {
+            Instruction::LoadValue { load_idx, .. }
+            | Instruction::LoadStaticValue { load_idx, .. }
+            | Instruction::LoadCacheValue { load_idx, .. } => Some(load_idx),
+            Instruction::LoadShiftValue { shift_idx } => Some(shift_idx),
+            Instruction::ConcatenateSelect { select_idx }
+            | Instruction::FlattenSelect { select_idx } => Some(select_idx),
+            Instruction::ScalarAbs { select_idx } | Instruction::VectorAbs { select_idx, .. } => {
+                select_idx
+            }
+            Instruction::EnterRowScope { mask_idx } | Instruction::RowMask { mask_idx } => {
+                Some(mask_idx)
+            }
+            _ => None,
+        }
+    }
+
     /// The instruction of a min or a max. The compiler lowers a sum to additions and a
     /// mean to a sum and a division.
     pub fn reduce_op(op: ReduceOp) -> Self {
@@ -282,6 +302,185 @@ impl ByteCode {
             static_source_requirements,
             is_scalar_output,
         }
+    }
+
+    /// The program of a section that consists of `stretches`. The instructions of each
+    /// stretch do the same as those of the others, with other entries of the tables.
+    pub(crate) fn section(&self, stretches: &[Stretch]) -> ByteCode {
+        // The compiled code knows a source by its index. The names and the shapes of the
+        // sources stay with the program.
+        let mut section = ByteCode {
+            instructions: Vec::with_capacity(stretches[0].instructions.len()),
+            source_names: vec![],
+            static_source_names: vec![],
+            load_resolved: vec![],
+            static_load_resolved: vec![],
+            shift_resolved: vec![],
+            concat_select_resolved: vec![],
+            flatten_select_resolved: vec![],
+            abs_select_resolved: vec![],
+            cache_load_resolved: vec![],
+            cache_load_is_sequential: vec![],
+            row_masks: vec![],
+            load_has_shift: vec![],
+            load_is_sequential: vec![],
+            load_constant_shift: vec![],
+            load_dimensionality: vec![],
+            static_load_dimensionality: vec![],
+            source_requirements: vec![],
+            static_source_requirements: vec![],
+            is_scalar_output: self.is_scalar_output,
+        };
+        // The two instructions of an edge fill share a mask.
+        let mut masks: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+        for (i, &first) in stretches[0].instructions.iter().enumerate() {
+            let mut instruction = self.instructions[first];
+            match &mut instruction {
+                Instruction::LoadValue { load_idx, .. } => {
+                    let load = *load_idx as usize;
+                    let reads = self.columns(stretches, i, |load| &self.load_resolved[load]);
+                    section.load_has_shift.push(has_shift(&reads));
+                    section
+                        .load_is_sequential
+                        .push(is_sequential(reads.iter().map(|(n_idx, _)| *n_idx)));
+                    section.load_constant_shift.push(constant_shift(&reads));
+                    section
+                        .load_dimensionality
+                        .push(self.load_dimensionality[load]);
+                    *load_idx = append(&mut section.load_resolved, reads);
+                }
+                Instruction::LoadStaticValue { load_idx, .. } => {
+                    let load = *load_idx as usize;
+                    section
+                        .static_load_dimensionality
+                        .push(self.static_load_dimensionality[load]);
+                    *load_idx = append(
+                        &mut section.static_load_resolved,
+                        self.columns(stretches, i, |load| &self.static_load_resolved[load]),
+                    );
+                }
+                Instruction::LoadShiftValue { shift_idx } => {
+                    let spans = self.columns(stretches, i, |shift| &self.shift_resolved[shift]);
+                    *shift_idx = append(&mut section.shift_resolved, spans);
+                }
+                Instruction::ConcatenateSelect { .. } => {
+                    unreachable!("a section contains one operand of a concatenation")
+                }
+                Instruction::FlattenSelect { select_idx } => {
+                    let sides =
+                        self.columns(stretches, i, |select| &self.flatten_select_resolved[select]);
+                    *select_idx = append(&mut section.flatten_select_resolved, sides);
+                }
+                Instruction::ScalarAbs {
+                    select_idx: Some(select_idx),
+                }
+                | Instruction::VectorAbs {
+                    select_idx: Some(select_idx),
+                    ..
+                } => {
+                    let taken =
+                        self.columns(stretches, i, |select| &self.abs_select_resolved[select]);
+                    *select_idx = append(&mut section.abs_select_resolved, taken);
+                }
+                Instruction::LoadCacheValue { load_idx, .. } => {
+                    let reads = self.columns(stretches, i, |load| &self.cache_load_resolved[load]);
+                    section
+                        .cache_load_is_sequential
+                        .push(is_sequential(reads.iter().copied()));
+                    *load_idx = append(&mut section.cache_load_resolved, reads);
+                }
+                Instruction::EnterRowScope { mask_idx } | Instruction::RowMask { mask_idx } => {
+                    let fill = self.row_masks[*mask_idx as usize].fill;
+                    *mask_idx = *masks.entry(*mask_idx).or_insert_with(|| {
+                        append(
+                            &mut section.row_masks,
+                            ResolvedRowMask {
+                                fill,
+                                offsets: self
+                                    .columns(stretches, i, |mask| &self.row_masks[mask].offsets),
+                                reaches: self
+                                    .columns(stretches, i, |mask| &self.row_masks[mask].reaches),
+                            },
+                        )
+                    });
+                }
+                _ => {}
+            }
+            section.instructions.push(instruction);
+        }
+        section
+    }
+
+    /// What a section does alike for all of its features, as text: the instructions and the
+    /// fills. Sections with the same text differ only in the entries of their tables.
+    ///
+    /// The derived `Debug` writes each field, and floats with all digits and the sign of zero.
+    /// It leaves out the bits of a NaN. They affect only results that are NaN.
+    pub(crate) fn operations(&self) -> String {
+        let fills: Vec<_> = self.row_masks.iter().map(|mask| mask.fill).collect();
+        format!("{:?} {fills:?}", self.instructions)
+    }
+
+    /// The cache and the entries that each cache load of a section reads.
+    pub(crate) fn cache_reads(&self) -> impl Iterator<Item = (usize, &[usize])> {
+        self.instructions.iter().filter_map(|instruction| {
+            let Instruction::LoadCacheValue {
+                load_idx,
+                cache_idx,
+                ..
+            } = *instruction
+            else {
+                return None;
+            };
+            let entries = &self.cache_load_resolved[load_idx as usize];
+            Some((cache_idx as usize, &entries[..]))
+        })
+    }
+
+    /// Replace each entry that a section reads by its place among the `computed` entries of
+    /// the cache, which are in ascending order.
+    ///
+    /// The cache loads of a section do not share table entries, and each is replaced once.
+    pub(crate) fn number_cache_entries(&mut self, computed: &[Vec<usize>]) {
+        for instruction in &self.instructions {
+            let Instruction::LoadCacheValue {
+                load_idx,
+                cache_idx,
+                ..
+            } = *instruction
+            else {
+                continue;
+            };
+            let entries = &mut self.cache_load_resolved[load_idx as usize];
+            for entry in entries.iter_mut() {
+                *entry = computed[cache_idx as usize]
+                    .binary_search(entry)
+                    .expect("a cache computes each entry that is read");
+            }
+            self.cache_load_is_sequential[load_idx as usize] =
+                is_sequential(entries.iter().copied());
+        }
+    }
+
+    /// The values of all features of a section, for the instruction at `position` of its
+    /// `stretches`. `table` returns an entry of the table that the instruction reads.
+    fn columns<'a, T: Copy + 'a>(
+        &self,
+        stretches: &[Stretch],
+        position: usize,
+        table: impl Fn(usize) -> &'a [T],
+    ) -> Vec<T> {
+        stretches
+            .iter()
+            .flat_map(|stretch| {
+                let instruction = self.instructions[stretch.instructions[position]];
+                let entry = instruction
+                    .table_index()
+                    .expect("the instruction reads a table");
+                let values = table(entry as usize);
+                stretch.features.iter().map(|&k| values[k])
+            })
+            .collect()
     }
 
     /// Values per point of each temporal load.
@@ -430,6 +629,14 @@ impl ByteCode {
     pub fn row_masks(&self) -> &[ResolvedRowMask] {
         &self.row_masks
     }
+}
+
+/// Append an entry to a table and return its index.
+///
+/// A section has at most the entries of its program, whose indices fit into a `u32`.
+fn append<T>(table: &mut Vec<T>, entry: T) -> u32 {
+    table.push(entry);
+    (table.len() - 1) as u32
 }
 
 // ============================================================================
@@ -666,6 +873,11 @@ pub struct ResolvedRowMask {
 }
 
 impl ResolvedRowMask {
+    /// Whether an [`Instruction::EnterRowScope`] starts this mask.
+    pub(crate) fn is_edge_fill(&self) -> bool {
+        matches!(self.fill, Some(FillMode::Edge))
+    }
+
     /// The offset, where all features share it.
     pub fn constant_offset(&self) -> Option<i32> {
         let first = *self.offsets.first()?;
@@ -694,8 +906,8 @@ pub enum KTransform {
     Right(IndexMapper),
     /// k -> mapper.resolve_unary(k)
     Remap(IndexMapper),
-    /// Left side of a concatenation: k -> min(k, left_cardinality - 1). The select
-    /// discards what the clamped indices read.
+    /// Left side of a concatenation: k -> min(k, left_cardinality - 1). No result
+    /// depends on what the clamped indices read.
     ConcatenateLeft { left_cardinality: usize },
     /// Right side of a concatenation: k -> max(0, k - left_cardinality).
     ConcatenateRight { left_cardinality: usize },
@@ -1203,8 +1415,8 @@ fn read_reach(
     feeds(k, context).then(|| reach.shifted_by(&[offset]))
 }
 
-/// Whether the output feature `k` depends on a read under `context`. A concatenation
-/// computes both sides and discards one.
+/// Whether the output feature `k` depends on a read under `context`. It depends on one
+/// side of a concatenation.
 fn feeds(k: usize, context: &[KTransform]) -> bool {
     let mut current = k;
     for transform in context {
@@ -1359,6 +1571,25 @@ fn shift_arity_mismatch(
     }
 }
 
+/// Whether the feature k reads the entry k, for all features.
+fn is_sequential(entries: impl IntoIterator<Item = usize>) -> bool {
+    entries.into_iter().enumerate().all(|(k, entry)| entry == k)
+}
+
+/// Whether a load has a shift other than zero.
+fn has_shift(reads: &[(usize, i32)]) -> bool {
+    reads.iter().any(|(_, shift)| *shift != 0)
+}
+
+/// The shift of a load where all features share it.
+fn constant_shift(reads: &[(usize, i32)]) -> Option<i32> {
+    let (_, first) = *reads.first()?;
+    reads
+        .iter()
+        .all(|(_, shift)| *shift == first)
+        .then_some(first)
+}
+
 /// Resolve the tables of the emitted instructions.
 fn finalize_bytecode(
     ctx: CompileCtx,
@@ -1446,7 +1677,7 @@ fn finalize_bytecode(
 
     let cache_load_is_sequential: Vec<bool> = cache_load_resolved
         .iter()
-        .map(|resolved| resolved.iter().enumerate().all(|(k, &idx)| idx == k))
+        .map(|entries| is_sequential(entries.iter().copied()))
         .collect();
 
     // The offset between a mask and the fill around it.
@@ -1548,34 +1779,14 @@ fn finalize_bytecode(
         })
         .collect();
 
-    let load_has_shift: Vec<bool> = load_resolved
-        .iter()
-        .map(|resolved| resolved.iter().any(|(_, shift)| *shift != 0))
-        .collect();
-
+    let load_has_shift: Vec<bool> = load_resolved.iter().map(|reads| has_shift(reads)).collect();
     let load_is_sequential: Vec<bool> = load_resolved
         .iter()
-        .map(|resolved| {
-            resolved
-                .iter()
-                .enumerate()
-                .all(|(k, (n_idx, _))| *n_idx == k)
-        })
+        .map(|reads| is_sequential(reads.iter().map(|(n_idx, _)| *n_idx)))
         .collect();
-
     let load_constant_shift: Vec<Option<i32>> = load_resolved
         .iter()
-        .map(|resolved| {
-            if resolved.is_empty() {
-                return None;
-            }
-            let first_shift = resolved[0].1;
-            if resolved.iter().all(|(_, shift)| *shift == first_shift) {
-                Some(first_shift)
-            } else {
-                None
-            }
-        })
+        .map(|reads| constant_shift(reads))
         .collect();
 
     let load_dimensionality: Vec<usize> =

@@ -152,7 +152,7 @@ fn cache_scaling_benchmarks(c: &mut Criterion) {
         // Non-cached, and compiled with the pass off for the same reason as
         // `cache_reuse`'s baseline: this shape is `wide_shared_graph`, which the
         // admission rule is pinned to admit
-        // (`cse::admit::tests::still_admits_a_body_no_wider_than_the_section_that_holds_it`).
+        // (`cse::admit::tests::still_admits_a_body_no_wider_than_the_program_that_holds_it`).
         let coords = ExprBuilder::<Point>::new("pose", 33);
         let p = coords.select(&indices).unwrap();
         let t = coords.select(&indices).unwrap();
@@ -290,7 +290,7 @@ fn assert_the_pass_declined(name: &str, off: &Kernel, on: &Kernel) {
 ///
 /// Comparing the throughput of two kernels only says something if they are two
 /// ways of producing one answer. Elementwise with a tolerance rather than
-/// `assert_eq!`, because a cache section evaluates its body in its own section
+/// `assert_eq!`, because a cache evaluates its body in a separate program
 /// and need not reproduce the inlined arm bit for bit — and because a NaN,
 /// which never compares equal, must fail here rather than pass by accident.
 fn assert_arms_agree(name: &str, off: &Kernel, on: &Kernel, inputs: &InputData) {
@@ -307,8 +307,8 @@ fn assert_arms_agree(name: &str, off: &Kernel, on: &Kernel, inputs: &InputData) 
 
 /// One expression re-referenced twice per level, `depth` levels deep.
 ///
-/// Output stays at 2 features whatever the depth; only the lowered cost grows,
-/// doubling per level with the pass off. The shape the pass exists for.
+/// The output has 2 features at each depth. With the pass off, each level doubles
+/// the instructions of the graph.
 fn build_nested_reuse(depth: usize) -> ExprBuilder<Scalar, Unshifted, Temporal> {
     let pose = ExprBuilder::<Point>::new("pose", 33);
     let a = pose
@@ -349,14 +349,11 @@ fn build_wide_shared(n_points: usize) -> ExprBuilder<Scalar, Unshifted, Temporal
 /// feature of it.
 ///
 /// The adversarial reuse shape, and the one that tests the no-runtime-cost
-/// claim rather than restating it. A cache section runs its batch loop over
-/// **all** of its body's features every timestep
-/// (`emit_batch_loop`), and inlining the body does not
-/// narrow it either: there is no lane-level pruning anywhere, so the inlined
-/// copies run over every feature of the *enclosing* section — here the root's
-/// two. Caching this body therefore trades `2 * 2` lane-operations for
-/// `n_points * n_anchors`, which is why the admission rule cannot price
-/// instructions alone. The pass declines both sizes; the arms below are two
+/// claim rather than restating it. The program of a cache computes **all** features
+/// of its body every timestep. An inlined copy computes the one feature that its
+/// consumer keeps. Caching this body therefore computes `n_points * n_anchors`
+/// values in place of two, and the admission rule cannot price instructions alone.
+/// The pass declines both sizes; the arms below are two
 /// compilations of one program, and the comparison is the neutrality check.
 fn build_narrowing_consumers(
     n_points: usize,
@@ -376,16 +373,16 @@ fn build_narrowing_consumers(
 
 /// Compile wall time against nesting depth, pass off vs pass on.
 ///
-/// The off arm's cost doubles per level and its JIT cost grows faster than
-/// that, so the depth range stops where a single compile still finishes in
-/// seconds: depth 8 alone costs minutes per iteration.
+/// With the pass off, each level doubles the bytecode, and the machine code stays
+/// the same. With the pass on, each level adds a cache. The arm without the pass is
+/// faster at a depth of 4 and slower at 12.
 fn cse_compile_time_benchmarks(c: &mut Criterion) {
     let mut group = c.benchmark_group("cse_compile_time");
     group.warm_up_time(Duration::from_millis(500));
     group.measurement_time(Duration::from_secs(5));
     group.sample_size(10);
 
-    for depth in [3usize, 4, 5, 6] {
+    for depth in [4usize, 8, 12] {
         let expr = build_nested_reuse(depth);
         assert_the_arms_differ(
             &format!("nested_reuse_{depth}"),

@@ -129,7 +129,7 @@ pub(crate) fn substitute(root: &Arc<LogicalNode>, chosen: &ChosenSet) -> Arc<Log
 
 /// The scope the children of `node` are rewritten in.
 ///
-/// A cache has one body, which its section computes at the row itself. An edge fill
+/// A cache has one body, which its program computes at the row itself. An edge fill
 /// that reads the cache lowers the same body in place.
 ///
 /// `choose` admits nothing inside a fill, so a part of the body is cached only where

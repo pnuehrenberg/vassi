@@ -451,10 +451,9 @@ fn test_multiple_simd_batches() {
     }
 }
 
-/// One feature leaves three of the four lanes of its batch without one, and
-/// the feature is the smallest distance over its own points.
+/// The one feature is the smallest distance of five points to a static one.
 #[test]
-fn a_batch_wider_than_the_features_reads_only_their_points() {
+fn a_minimum_reads_each_point_of_its_operand() {
     let points = 5;
     let pose = ndarray::Array3::from_shape_fn((3, points, 2), |(t, n, axis)| {
         (t * 10 + n * 2 + axis) as f64

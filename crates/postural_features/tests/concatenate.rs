@@ -2,6 +2,7 @@
 
 mod common;
 
+use ndarray::{Array2, Array3, Axis, array};
 use postural_features::kernel::{CompileContext, compile, compile_bytecode};
 use postural_features::prelude::*;
 
@@ -253,4 +254,124 @@ fn a_list_of_items_gives_the_features_of_the_chained_items() {
     let data = make_test_data(20, 6);
     let bits = |kernel: &Kernel| compute_one(kernel, "pose", data.view()).mapv(f64::to_bits);
     assert_eq!(bits(&listed), bits(&chained));
+}
+
+/// Items of one shape are computed together, also where other items stand between them.
+#[test]
+fn alternating_items_keep_their_places() {
+    const N: usize = 11;
+    let pose = ExprBuilder::<Point>::new("pose", N + 1);
+    let points: Vec<usize> = (1..=N).collect();
+    let steps = pose
+        .select(&[0])
+        .unwrap()
+        .to(&pose.select(&points).unwrap(), true)
+        .unwrap();
+    let lengths = steps.magnitude();
+    let alternating = concatenate((0..N).map(|i| {
+        let length = lengths.select(&[i]).unwrap();
+        match i % 2 {
+            0 => length,
+            _ => length.multiply(2.0).unwrap(),
+        }
+    }));
+    let scaled = steps.multiply(&alternating).unwrap();
+
+    let data = make_test_data(5, N + 1);
+    let values = |kernel: Kernel| compute_one(&kernel, "pose", data.view());
+
+    let mut expected = values(lengths.compile().unwrap());
+    for doubled in (1..N).step_by(2) {
+        expected
+            .index_axis_mut(Axis(1), doubled)
+            .mapv_inplace(|length| 2.0 * length);
+    }
+    assert_eq!(values(alternating.compile().unwrap()), expected);
+    assert_eq!(values(alternating.cache("a").compile().unwrap()), expected);
+
+    let expected = values(steps.compile().unwrap()) * expected;
+    assert_eq!(values(scaled.compile().unwrap()), expected);
+    assert_eq!(values(scaled.cache("s").compile().unwrap()), expected);
+}
+
+/// The features of joined items differ in the sources, points, shifts and sides that they
+/// read. Each has the values that it has in a kernel of its own.
+#[test]
+fn each_feature_of_joined_items_has_the_values_it_has_alone() {
+    let pose = Array3::from_shape_fn((9, 8, 2), |(t, p, c)| {
+        ((7 * t + 3 * p * p + 5 * c * p + t * p) % 23) as f64
+    });
+    let wide = Array2::from_shape_fn((9, 6), |(t, k)| (10 * k + t + 1) as f64);
+    let (a, b) = (array![2.0, 3.0], array![5.0, 7.0]);
+    let inputs = InputData::new()
+        .add("pose", pose.view())
+        .and_then(|inputs| inputs.add_scalar("wide", wide.view()))
+        .and_then(|inputs| inputs.add_static_scalar("a", a.view()))
+        .and_then(|inputs| inputs.add_static_scalar("b", b.view()))
+        .unwrap();
+    let values = |kernel: Kernel| kernel.compute(&inputs, None).unwrap();
+
+    let points = ExprBuilder::<Point>::new("pose", 8);
+    let steps = |from: &[usize], to: &[usize]| {
+        let to = points.select(to).unwrap();
+        points.select(from).unwrap().to(&to, false).unwrap()
+    };
+    let moved = |scalars: &ExprBuilder<Scalar>, offsets: &[i32]| {
+        let shifted = scalars.shift(offsets, BroadcastMode::ElementWise);
+        shifted.unwrap().finalize_shift(FillMode::Edge)
+    };
+    let one = steps(&[0], &[1]).magnitude();
+    let five = steps(&[1, 2, 3, 4, 5], &[2, 3, 4, 5, 6]).magnitude();
+    let doubled = five.multiply(2.0).unwrap();
+    let joined = concatenate([&one, &doubled]);
+    let wide = ExprBuilder::<Scalar>::new("wide", 6);
+    let scaled = steps(&[0, 1, 2, 3, 4, 5], &[2, 3, 4, 5, 6, 7])
+        .multiply(&joined)
+        .unwrap();
+    let angles = steps(&[0, 1], &[2, 3])
+        .angle(&steps(&[3, 4], &[5, 7]), false)
+        .unwrap();
+    let fills = concatenate([&moved(&one, &[-1]), &moved(&doubled, &[2])]);
+    let pair = steps(&[0, 1], &[2, 3]);
+    let two = pair.flatten().select(&[0, 3]).unwrap();
+    let apart = concatenate([&two, &two.multiply(2.0).unwrap(), &two]);
+    let changes = concatenate([1, 3].map(|span| {
+        let shifted = |offset| two.shift(&[offset], BroadcastMode::ElementWise).unwrap();
+        let change = shifted(span).subtract(&shifted(-span)).unwrap();
+        change.divide_dt().finalize_shift(FillMode::Constant(0.5))
+    }));
+    let offsets = two.shift(&[0, -1, 2], BroadcastMode::Cross).unwrap();
+    let shifted = offsets.finalize_shift(FillMode::Constant(0.5));
+    let absolute = [None, Some(&[0][..]), Some(&[1])].map(|k| two.absolute(k, None).unwrap());
+    let absolute_pairs = [None, Some(&[0][..])].map(|k| pair.absolute(k, None).unwrap().flatten());
+    let scaled_by = ["a", "b"].map(|name| two.multiply(&StaticScalar::new(name, 2)).unwrap());
+
+    for (name, joined) in [
+        ("beside a source", joined.multiply(&wide).unwrap()),
+        (
+            "beside a cache",
+            joined.multiply(&wide.add(1.0).unwrap().cache("c")).unwrap(),
+        ),
+        ("in cached vectors", scaled.cache("v").flatten()),
+        ("angles first", concatenate([&angles, &one])),
+        ("angles last", concatenate([&one, &angles])),
+        ("below other shifts", moved(&fills, &[-1, 2, 0, 1, -2, 3])),
+        ("time spans", changes),
+        ("no shift first", shifted),
+        ("absolute values", concatenate(&absolute)),
+        ("absolute vectors", concatenate(&absolute_pairs)),
+        ("static sources", concatenate(&scaled_by)),
+        ("neighbors and a gap", apart),
+    ] {
+        let together = values(joined.compile().unwrap());
+        for k in 0..joined.cardinality() {
+            let alone = values(joined.select(&[k]).unwrap().compile().unwrap());
+            let feature = together.index_axis(Axis(1), k);
+            assert_eq!(feature, alone.index_axis(Axis(1), 0), "{name}, feature {k}");
+        }
+    }
+
+    let vectors = values(scaled.compile().unwrap());
+    let components = values(scaled.flatten().compile().unwrap());
+    assert!(vectors.iter().eq(components.iter()), "vectors");
 }

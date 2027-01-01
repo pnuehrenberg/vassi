@@ -117,6 +117,12 @@ fn compilation_benchmarks(c: &mut Criterion) {
         });
     });
 
+    // Many features
+    let wide = joined_distances(256);
+    group.bench_function("joined_distances_256", |b| {
+        b.iter(|| black_box(wide.compile().unwrap()));
+    });
+
     group.finish();
 }
 
@@ -474,6 +480,16 @@ fn reduction_benchmarks(c: &mut Criterion) {
     group.finish();
 }
 
+/// `n` distances between two keypoints each, joined one by one.
+fn joined_distances(n: usize) -> ExprBuilder<Scalar, Unshifted, Temporal> {
+    let coords = ExprBuilder::<Point>::new("pose", 33);
+    concatenate((0..n).map(|i| {
+        let from = coords.select(&[i % 32]).unwrap();
+        let to = coords.select(&[i % 32 + 1]).unwrap();
+        from.to(&to, false).unwrap().magnitude()
+    }))
+}
+
 fn concatenation_benchmarks(c: &mut Criterion) {
     let mut group = benchmark_group(c, "concatenation");
 
@@ -481,26 +497,15 @@ fn concatenation_benchmarks(c: &mut Criterion) {
     let data = make_test_data(t_len, 33);
     let inputs = InputData::new().add("pose", data.view()).unwrap();
 
-    // Test concatenation with various numbers of expressions
-    for n_exprs in [2, 5, 10].iter() {
-        let coords = ExprBuilder::<Point>::new("pose", 33);
-
-        // Build N magnitude expressions and concatenate them
-        let mut exprs: Vec<_> = Vec::new();
-        for i in 0..*n_exprs {
-            let p1 = coords.select(&[i]).unwrap();
-            let p2 = coords.select(&[i + 1]).unwrap();
-            exprs.push(p1.to(&p2, false).unwrap().magnitude());
-        }
-
-        let concat_expr = concatenate(exprs);
-        let concat_kernel = concat_expr.compile().unwrap();
+    // A wide kernel should not need more time for each feature than a narrow one.
+    for n_exprs in [2, 5, 10, 64, 256] {
+        let kernel = joined_distances(n_exprs).compile().unwrap();
 
         group.bench_with_input(
             BenchmarkId::new("concatenate", n_exprs),
             &inputs,
             |b, inputs| {
-                b.iter(|| concat_kernel.compute(black_box(inputs), None).unwrap());
+                b.iter(|| kernel.compute(black_box(inputs), None).unwrap());
             },
         );
     }
