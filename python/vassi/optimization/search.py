@@ -893,13 +893,13 @@ def run_optuna_hyperparameter_search(
             you move to another module no longer matches a study that was
             started with it.
         postprocessing_function: Applied to the predictions of each trial before
-            they are scored. Defaults to
+            they are evaluated. Defaults to
             :func:`~vassi.optimization.without_postprocessing`, with which the
-            raw predictions are scored.
+            raw predictions are evaluated.
         postprocessing_options: Keyword arguments for the
             ``postprocessing_function``, one mapping for each option to compare,
             for example ``[{"threshold": 0.3}, {"threshold": 0.5}]``. Each trial
-            trains its models once, scores its predictions with every option,
+            trains its models once, evaluates its predictions with every option,
             and gets the value and the metrics of the best one, as in
             :class:`~vassi.optimization.KFoldExperiment`.
             ``trial.user_attrs["postprocessing_option"]`` contains this option.
@@ -1514,13 +1514,13 @@ def load_metrics(study: optuna.Study) -> pl.DataFrame:
     warning from :mod:`warnings` gives the number of the trial and the error.
 
     The postprocessing function decides which stages a trial reports. The
-    collector then selects the stages to score.
+    collector then selects the stages to evaluate.
     :func:`~vassi.optimization.default_category_postprocessing` always reports
     ``raw``, ``smoothed`` and ``thresholded``. If the parameters of a trial turn
     off one of the steps, its stage has the same scores as the stage before it.
     :func:`~vassi.optimization.without_postprocessing` reports only ``raw``. The
     result of a function without ``on_stage`` has the stage ``thresholded``. A
-    :class:`~vassi.optimization.MetricsSpec` scores every reported stage if
+    :class:`~vassi.optimization.MetricsSpec` evaluates every reported stage if
     ``stages`` is ``True``, and otherwise only the last one.
 
     After a search with several ranks, call this function only on the root rank,

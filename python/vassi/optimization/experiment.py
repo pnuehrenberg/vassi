@@ -3,7 +3,7 @@
 A trial is one set of parameters that a search tries.
 :class:`~vassi.optimization.KFoldExperiment` runs a single trial. It builds
 the feature extractor and the sampling function from the parameters, runs the
-cross-validation, postprocesses the predictions and scores them. The result is
+cross-validation, postprocesses the predictions and evaluates them. The result is
 a :class:`~vassi.optimization.RunResult`.
 
 You write the two functions that build the extractor and the sampling
@@ -407,7 +407,7 @@ class KFoldExperiment:
     ``None``. The postprocessing function is then called without ``on_stage``, and
     only the value for the search is computed.
 
-    A collector that scores each fold, such as
+    A collector that evaluates each fold, such as
     :class:`~vassi.optimization.MetricsSpec` with ``per_fold`` set, computes the
     folds again from the arguments of the run. This is not possible without a seed.
     With ``random_state=None``, the constructor therefore raises an error for such a
@@ -489,7 +489,7 @@ class KFoldExperiment:
             scoring_function: Function that computes a value from the
                 postprocessed predictions. The search maximizes this value.
             postprocessing_function: Function that converts the probabilities
-                from the cross-validation into the predictions that are scored.
+                from the cross-validation into the predictions that are evaluated.
                 :class:`~vassi.optimization.PostprocessingFn` describes how it
                 can report its stages to a ``metrics_collector``. Defaults to
                 :func:`~vassi.optimization.without_postprocessing`, which only
@@ -498,7 +498,7 @@ class KFoldExperiment:
                 ``postprocessing_function``, one mapping for each option to
                 compare, for example ``[{"threshold": 0.3}, {"threshold": 0.5}]``.
                 The function is called once per option, with these arguments in
-                addition to ``params``, and each result is scored. The run keeps
+                addition to ``params``, and each result is evaluated. The run keeps
                 the option with the highest score, or the first of several with
                 the same score. ``nan`` is lower than any number. The metrics are
                 computed only for this option. Defaults to ``None``, which calls
@@ -591,7 +591,7 @@ class KFoldExperiment:
         return self._params
 
     def run(self) -> RunResult:
-        """Run the cross-validation and score its predictions.
+        """Run the cross-validation and evaluate its predictions.
 
         :meth:`~vassi.containers.dataset.AnnotatedDataset.k_fold_predict` runs
         the cross-validation. Its page describes the errors for the folds and the
@@ -669,7 +669,7 @@ class KFoldExperiment:
         )
 
     def _test_functions(self, made_up: Predicted) -> None:
-        """Postprocess and score predictions with every option."""
+        """Postprocess and evaluate predictions with every option."""
         for option in self._postprocessing_options or [None]:
             _ = self._evaluate(made_up, [option], test_run=True)
 
@@ -741,7 +741,7 @@ class KFoldExperiment:
         *,
         test_run: bool,
     ) -> _Postprocessed:
-        """Postprocess and score predictions with one option."""
+        """Postprocess and evaluate predictions with one option."""
         stages: dict[Stage, Predicted] = {}
 
         def capture(stage: Stage, staged: Predicted, /) -> None:

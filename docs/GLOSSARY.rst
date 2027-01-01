@@ -33,7 +33,7 @@ of the reference link to their definition here.
        An ordered pair of two :term:`individuals <Individual>` of one
        :term:`group <Group>`, the :term:`actor <Actor>` and the
        :term:`recipient <Recipient>`. ``(a, b)`` and ``(b, a)`` are two dyads.
-       Social interactions are labeled and scored separately for each dyad.
+       Social interactions are labeled and evaluated separately for each dyad.
 
    Neighbor
        Another :term:`individual <Individual>` of the same :term:`group <Group>`. At
@@ -107,7 +107,7 @@ of the reference link to their definition here.
 
    K-fold experiment
        A cross-validation with k :term:`folds <Fold>`. In each fold, a classifier with
-       the same settings is trained on one side and scored on the other. Each
+       the same settings is trained on one side and evaluated on the other. Each
        :term:`actor <Actor>` is on the test side of one fold. With the same seed, the
        folds and the seeds of the draws are the same in every run.
 
@@ -191,8 +191,8 @@ of the reference link to their definition here.
        Scoring is the assignment of a behavior to timestamps or intervals, either by
        a person who annotates the data or by a classifier that predicts from the
        :term:`features <Feature>`. A score is also the number that a metric returns
-       for the predictions of a dataset, such as the :term:`F1 score` of a category.
-       It measures the agreement between the predictions and the annotations.
+       when predictions are evaluated, which means that they are compared with the
+       annotations. An example is the :term:`F1 score` of a category.
 
    Timestamp
        One point in time of a series. In the timestamp column of a

@@ -109,8 +109,8 @@ The notebooks in `examples/` are pages of the documentation. Each one takes a pu
 from the download to the scores. All of them have the same form. Keep it in a new one.
 
 - The headings are `# <Animals>: <behaviors>`, `## Data`, `## Tracks`, `## Annotations`,
-  `## Features`, `## Training and test data`, `## Training`, `## Predictions`, `## Scores` and
-  `## Results and next steps`, in this order. A code cell is one step, with text above it.
+  `## Features`, `## Training and test data`, `## Training`, `## Predictions`,
+  `## Evaluation` and `## Results and next steps`, in this order. A code cell is one step, with text above it.
 - The same step has the same sentences and the same names in the code, such as `annotated`,
   `features`, `extractor`, `predicted` and `refined`. Take them from another notebook, and
   change them only where the data differ.

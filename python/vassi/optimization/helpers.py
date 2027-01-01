@@ -238,7 +238,7 @@ class PostprocessingFn(Protocol):
 
     The function can have several stages, such as smoothing and a threshold. It
     calls ``on_stage(name, result)`` once for each stage, with the discretized
-    predictions after this stage. A metrics collector can then score them. The
+    predictions after this stage. A metrics collector can then evaluate them. The
     return value of ``on_stage`` is not used. If ``on_stage`` is ``None``, the
     default, do not report stages and do not compute results that only
     ``on_stage`` needs.

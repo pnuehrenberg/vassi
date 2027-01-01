@@ -1,5 +1,5 @@
 .. meta::
-   :description: Fifteen guides, from tracking data to scored predictions.
+   :description: Fifteen guides, from tracking data to the evaluation of predictions.
 
 Guides
 ======
@@ -98,8 +98,8 @@ Features of movement and posture
    nearest neighbors. You need ``rats.arrow``, ``arena_config.py`` and the landmarks. For
    features with labels, you also need ``observations.arrow``.
 
-Training and scores
--------------------
+Training and evaluation
+-----------------------
 
 :doc:`guides/sampling`
    Choose the timestamps on which the classifier is trained. You need the annotated
@@ -108,20 +108,20 @@ Training and scores
    Train a classifier, and estimate its performance on animals that are not in its training
    data. You need the annotated dataset and the extractor here too.
 :doc:`guides/refining_predictions`
-   Smooth and clean the predictions, and score them against the annotations. You need the
+   Smooth and clean the predictions, and compare them with the annotations. You need the
    predictions, the classifier and the test animals of the guide before.
 :doc:`guides/reviewing_observations`
    Look at annotated or predicted intervals in the video, and correct them. You need the
    videos, the files with the tracks and annotations, and the cleaned predictions of the
    guide before.
 :doc:`guides/several_targets`
-   Train, refine and score a classifier for behaviors that can occur at the same time. You
+   Train, refine and evaluate a classifier for behaviors that can occur at the same time. You
    need a table of intervals for each behavior and the extractor. The guide takes the
    place of :doc:`guides/training_a_classifier` and :doc:`guides/refining_predictions`,
    and refers to their explanations.
 :doc:`guides/searching_for_settings`
    Search for better settings of a classifier, for one or several behaviors at a time,
-   compare them with the ones that you use now, and score the final model. You need the
+   compare them with the ones that you use now, and evaluate the final model. You need the
    annotated dataset, the extractor, the split into a train and a test side, and a
    cross-validation that works.
 

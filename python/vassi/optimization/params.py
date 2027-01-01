@@ -1,7 +1,7 @@
 """Declare the parameters that a search can vary, and their possible values.
 
 A hyperparameter search tries many sets of parameters, for example different
-depths of the trees of a classifier, and scores each of them. One such set is
+depths of the trees of a classifier, and evaluates each of them. One such set is
 called a trial. The search space lists the parameters and the values that each
 of them can take. `Optuna <https://optuna.org>`__, the library that runs the
 search, suggests the values of each trial.

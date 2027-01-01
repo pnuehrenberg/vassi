@@ -5,7 +5,7 @@ example the size of the time window for the features, the number of training
 rows for each behavior, the parameters of the classifier, and the smoothing of
 its predictions. This package tries many combinations and compares their scores.
 One combination is a trial, and all trials of a search are a study. Each trial
-is scored by cross-validation. The :term:`actors <Actor>`, the individuals whose
+is evaluated by cross-validation. The :term:`actors <Actor>`, the individuals whose
 behavior is labeled, are divided into ``k`` parts. Each part is predicted by a
 model that was trained on the others. The library
 `Optuna <https://optuna.org>`__ chooses the settings of each trial, the first
@@ -91,7 +91,7 @@ the settings of the best trials for this comparison. If you only want to choose 
 threshold or another step of the postprocessing, call
 :func:`~vassi.optimization.choose_postprocessing`. It compares many options on the
 predictions of cross-validations that you have already, does not fit models, and
-returns a :class:`~vassi.optimization.PostprocessingChoice`. Both functions score
+returns a :class:`~vassi.optimization.PostprocessingChoice`. Both functions evaluate
 the chosen postprocessing on actors that did not take part in the choice.
 
 The package also contains two classifiers for several

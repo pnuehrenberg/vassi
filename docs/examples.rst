@@ -1,5 +1,5 @@
 .. meta::
-   :description: Notebooks with public datasets, from the download to the scores.
+   :description: Notebooks with public datasets, from the download to the evaluation.
 
 Examples
 ========

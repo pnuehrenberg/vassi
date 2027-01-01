@@ -9,7 +9,7 @@ The sub-packages are for different steps of the work:
   intervals.
 - :mod:`~vassi.containers` combines both into datasets of individuals or of
   dyads, which are ordered pairs of two animals. It draws training rows,
-  cross-validates classifiers and scores their predictions.
+  cross-validates classifiers and evaluates their predictions.
 - :mod:`~vassi.postural_features` computes the features from which a classifier
   learns, such as distances and velocities.
 - :mod:`~vassi.optimization` searches for good settings of the features, the

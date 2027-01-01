@@ -1,8 +1,8 @@
 # Work on vassi
 
 vassi is a Python package that labels the behavior of tracked animals. It computes features
-from their tracks, trains a classifier with annotated intervals, and scores its predictions.
-Most of the package is written in Rust.
+from their tracks, trains a classifier with annotated intervals, and evaluates its
+predictions. Most of the package is written in Rust.
 
 This file is for changes to vassi itself. If you write a script that uses vassi, run
 `vassi document` and follow its output.
@@ -39,7 +39,7 @@ Open the file for your task before the first change. The links do not load the f
 | `trajectory` | tracks | `columnar_store` |
 | `tabular_intervals` | tables of intervals | `columnar_store` |
 | `postural_features` | features of movement and posture | |
-| `containers` | datasets, sampling, training and scores | `columnar_store`, `trajectory`, `tabular_intervals`, `postural_features` |
+| `containers` | datasets, sampling, training and evaluation | `columnar_store`, `trajectory`, `tabular_intervals`, `postural_features` |
 | `vassi` | the compiled module `vassi.core` | `containers` |
 
 The Python bindings of a crate are in its folder `src/python/` and use `py_backed_ndarray`.
@@ -115,6 +115,8 @@ messages, comments and documentation:
 
 - An **interval** is one stretch of timestamps in one category. A **bout** is a sequence of
   intervals with short gaps.
+- To **score** behavior is to assign it, by a person or by a classifier. To **evaluate**
+  predictions is to compare them with annotations, for example with F1 scores.
 - A **target** is a set of categories that exclude each other.
 - **Unlabeled** time has an unknown behavior. Background is a category.
 - A **group** is a set of animals that were observed together. Do not call it a recording.

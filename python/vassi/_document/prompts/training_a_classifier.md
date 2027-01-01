@@ -267,7 +267,7 @@ both.
 model, cfg = train.fit(classifier, extractor, sampling_fn, random_state=0)
 ```
 
-Do not use `test` yet. It is scored once, at the end of `refining_predictions.md`.
+Do not use `test` yet. It is used once, at the end of `refining_predictions.md`.
 
 ## New recordings (`Dataset.predict`)
 
@@ -294,8 +294,8 @@ new = Dataset.from_file(Path("new_rats.arrow"), element_type="dyad")
 predicted_new = new.predict(final_model, extractor, category_config=final_cfg)
 ```
 
-The steps from these probabilities to labels are those under "Final score of the test
-side" in `refining_predictions.md`.
+The steps from these probabilities to labels are those under "Final evaluation on
+the test side" in `refining_predictions.md`.
 
 ## Other options
 
@@ -376,7 +376,7 @@ If you choose one of these options, use the same sampling function and the same
 - **A category without a size in `sampling_fn`.** The model cannot predict this
   category, and the scores leave it out.
 - **Use of `test` for training or tuning.** The score of `test` then no longer shows how
-  the model does on new animals. Cross-validate on the train side, and score `test` once
+  the model does on new animals. Cross-validate on the train side, and evaluate `test` once
   at the end.
 - **Swapped labels after `predict`.** `predict` assigns the probability columns to the
   categories of `category_config` by position. A config with the same categories in
@@ -404,6 +404,6 @@ If you choose one of these options, use the same sampling function and the same
 ## Related
 
 - `refining_predictions.md` tunes the postprocessing on `cv`, explains the three F1
-  levels, and scores `test` with the fitted `model`.
+  levels, and evaluates `test` with the fitted `model`.
 - `sampling.md` explains the `Sampler` in detail (row counts and fractions,
   restrictions, negatives for dyads).

@@ -40,9 +40,9 @@ The documentation has these pages:
 - :doc:`Installation <installation>` has the commands for uv, conda and plain Python, on
   Windows, macOS and Linux.
 - :doc:`Get started <getting_started>` explains a short script, from tracks and
-  annotations to a score.
+  annotations to the evaluation of the predictions.
 - :doc:`The examples <examples>` are notebooks with public datasets, from the download to
-  the scores.
+  the evaluation of the predictions.
 - :doc:`The guides <guides>` each cover one step of the work with your own data. They
   list the decisions that you have to make first, show a complete script, and describe
   mistakes to avoid.

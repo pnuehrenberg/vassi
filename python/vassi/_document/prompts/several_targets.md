@@ -1,6 +1,6 @@
 # Behaviors that can occur at the same time
 
-Train a classifier for behaviors that can occur at the same time, score each of them,
+Train a classifier for behaviors that can occur at the same time, evaluate each of them,
 and label a new recording. The guide starts from one table of intervals per behavior and
 goes on to cleaned predictions and a score for each behavior.
 
@@ -286,12 +286,12 @@ of step 4 on the train side, as "Choice of the settings on the train side" in
 `refining_predictions.md` describes, or with a search (see "Search for better settings").
 "Scores per fold" in `refining_predictions.md` selects the predictions of a single fold.
 
-### 6. Final score of the test side (`MultiTargetDataset.fit`)
+### 6. Final evaluation on the test side (`MultiTargetDataset.fit`)
 
 `fit` trains one model for all targets on the whole train side, in the same way as in a
 fold of step 3. Pass the classifier, the extractor and the sampling function of step 3,
 and the same `balance_sample_weights` if you set it there. The call returns the fitted
-model and the config of each target, and `predict` needs both. Score the test side once,
+model and the config of each target, and `predict` needs both. Evaluate the test side once,
 after you have chosen all settings:
 
 ```python
@@ -364,8 +364,8 @@ class TreeParams(Params):
   `k_fold_predict` of one target can divide the rats in another way than for the next
   target. Call the methods of the dataset with all targets.
 - **Scores of a target without labels.** They are 0.0 by default, which looks like a poor
-  model. In the example, this happens if you score only the second session. Look at the
-  `labeled` array of the scored dataset.
+  model. In the example, this happens if you evaluate only the second session. Look at the
+  `labeled` array of the evaluated dataset.
 
 ### Errors
 

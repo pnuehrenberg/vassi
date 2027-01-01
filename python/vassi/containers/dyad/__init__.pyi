@@ -1218,7 +1218,7 @@ class AnnotatedPredictedDyad(AnnotatedDyad):
         predictions counts as the background of the predictions.
 
         Args:
-            categories: Names of the categories to score. The scores are in the
+            categories: Names of the categories to evaluate. The scores are in the
                 order of the names, which is arbitrary for a set. Defaults to
                 ``None``, which returns one score for each category of
                 :attr:`~vassi.containers.dyad.AnnotatedPredictedDyad.prediction_category_config`,
@@ -1293,7 +1293,7 @@ class AnnotatedPredictedDyad(AnnotatedDyad):
         predictions counts as the background of the predictions.
 
         Args:
-            categories: Names of the categories to score. The scores are in the
+            categories: Names of the categories to evaluate. The scores are in the
                 order of the names, which is arbitrary for a set. Defaults to
                 ``None``, which returns one score for each category of
                 :attr:`~vassi.containers.dyad.AnnotatedPredictedDyad.prediction_category_config`,
@@ -1367,7 +1367,7 @@ class AnnotatedPredictedDyad(AnnotatedDyad):
         predictions counts as the background of the predictions.
 
         Args:
-            categories: Names of the categories to score. The scores are in the
+            categories: Names of the categories to evaluate. The scores are in the
                 order of the names, which is arbitrary for a set. Defaults to
                 ``None``, which returns one score for each category of
                 :attr:`~vassi.containers.dyad.AnnotatedPredictedDyad.prediction_category_config`,

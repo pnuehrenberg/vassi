@@ -33,7 +33,7 @@ TASK_MAP: list[tuple[str, str]] = [
         "vassi.containers.sampling, vassi.containers.scoping.source_scope",
     ),
     (
-        "Load / view / sample / score tracking data",
+        "Load / view / sample / evaluate tracking data",
         "vassi.containers.*, vassi.trajectory.*, "
         + "vassi.columnar_store.*, vassi.tabular_intervals.*",
     ),
@@ -55,7 +55,7 @@ TASK_MAP: list[tuple[str, str]] = [
     ),
     (
         (
-            "Refine and score predictions "
+            "Refine and evaluate predictions "
             "(smooth probabilities, threshold/argmax discretize, clean short gaps "
             "and intervals, resolve dyad overlaps, the three macro-F1 levels)"
         ),
@@ -84,7 +84,7 @@ TASK_MAP: list[tuple[str, str]] = [
     ),
     (
         (
-            "Label, refine and score behaviors that can occur at the same time "
+            "Label, refine and evaluate behaviors that can occur at the same time "
             "(one target per set of categories that exclude each other, scores "
             "by target)"
         ),
@@ -123,7 +123,7 @@ vassi: instructions for AI agents, and an overview of the package
 
 vassi is a Python library for analyzing animal behavior from existing tracking
 data. It does not track or estimate pose itself: it reads trajectories produced
-by external tools, builds postural features from them, and trains and scores
+by external tools, builds postural features from them, and trains and evaluates
 behavior classifiers. This overview lists the tasks with the modules for each,
 the guides, and the public modules. It is not the full documentation. The
 one-line summaries are not enough to write correct code, and you have not seen

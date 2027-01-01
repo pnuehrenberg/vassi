@@ -210,7 +210,7 @@ class MultiTargetDataset:
             :meth:`MultiTargetDataset.k_fold <vassi.containers.multi_target.MultiTargetDataset.k_fold>`
             and
             :meth:`MultiTargetDataset.k_fold_predict <vassi.containers.multi_target.MultiTargetDataset.k_fold_predict>`.
-            To score the folds of a cross-prediction, create them again with
+            To evaluate the folds of a cross-prediction, create them again with
             :meth:`MultiTargetDataset.k_fold <vassi.containers.multi_target.MultiTargetDataset.k_fold>`
             and select the actors of each fold with
             :meth:`MultiTargetDataset.with_selection <vassi.containers.multi_target.MultiTargetDataset.with_selection>`.
@@ -675,7 +675,7 @@ class MultiTargetDataset:
         The folds are those that
         :meth:`~vassi.containers.multi_target.MultiTargetDataset.k_fold` returns for
         the same ``k``, ``categories``, ``group_by`` and integer
-        ``random_state``. To score each fold, pass its ``test.actors`` to
+        ``random_state``. To evaluate each fold, pass its ``test.actors`` to
         :meth:`~vassi.containers.multi_target.MultiTargetDataset.with_selection` of
         the returned dataset.
 

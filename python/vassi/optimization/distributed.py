@@ -724,7 +724,7 @@ def limited_process_pool(
       worker, usually with :meth:`~vassi.containers.dataset.Dataset.from_file`.
     - Define the submitted function, the factory for the extractor, the classes
       of the classifier and the parameters, and the functions for sampling,
-      postprocessing and scoring at the top level of a module. A lambda, a
+      postprocessing and evaluation at the top level of a module. A lambda, a
       function defined inside another function or one from a notebook cell does
       not work in a worker.
     - A value that you assign to a module while the script runs is not changed

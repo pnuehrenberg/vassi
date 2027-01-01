@@ -18,7 +18,7 @@ interval that overlaps a labeled timestamp counts once.
   does not contain the F1 of the background.
 
 For predictions with several :term:`targets <Target>`, all of these functions
-score each target separately and return the mean over the targets. Every target
+evaluate each target separately and return the mean over the targets. Every target
 has the same weight, whatever the number of its categories.
 
 :func:`~vassi.optimization.make_scorer` builds such a function under a name of
@@ -53,7 +53,7 @@ from vassi.optimization.metrics import (
 
 
 class ScoringFn(Protocol):
-    """Function that scores the predictions of a trial.
+    """Function that evaluates the predictions of a trial.
 
     A search maximizes this score. A study records the module and the
     ``__name__`` of its scoring function, and the search raises an error if the
@@ -71,7 +71,7 @@ class ScoringFn(Protocol):
     def __name__(self) -> str: ...
 
     def __call__(self, result: AnnotatedPredictedDataset, /) -> float:
-        """Score the predictions of one trial.
+        """Evaluate the predictions of one trial.
 
         Args:
             result: The dataset with the predictions of the trial, already
@@ -166,7 +166,7 @@ def make_scorer(
         name: The ``__name__`` of the scoring function. A study records it, and
             cannot be resumed under another one. Keep it the same in all runs
             of a study.
-        on: The level to score, one of :class:`~vassi.optimization.Level`, or
+        on: The level to evaluate, one of :class:`~vassi.optimization.Level`, or
             ``None`` for the mean of all three.
         foreground_only: When ``True``, the mean contains only the F1 scores of
             the foreground categories, which are all except the background.
@@ -179,7 +179,7 @@ def make_scorer(
             in the mean, usually with a score of 0. For the mean of the other
             categories only, write a :class:`~vassi.optimization.ScoringFn` that
             passes both ``categories`` and ``ignore`` to the F1 methods. When
-            predictions are scored, a name that is not listed raises a
+            predictions are evaluated, a name that is not listed raises a
             :exc:`ValueError`. A list for several targets or a mapping for one
             raises a :exc:`TypeError`. Defaults to ``None``, which counts every
             annotation.

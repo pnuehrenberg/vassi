@@ -397,7 +397,7 @@ class MetricsCollector(Protocol):
     ``random_state``, ``categories`` and ``group_by`` are the arguments that the
     run split its folds with. The function has to accept all of them, but it
     needs them only for scores per fold. Leave them out if the predictions do not
-    come from folds, for example when you score a test set.
+    come from folds, for example when you evaluate a test set.
 
     In a search over several :term:`targets <Target>`, the stages are
     :class:`~vassi.containers.multi_target.PredictedMultiTargetDataset` objects.
@@ -701,19 +701,19 @@ class MetricsSpec:
     a :class:`~vassi.optimization.MetricsCollector`. Instances can be pickled,
     which a search in several processes requires.
 
-    It scores predictions for one :term:`target <Target>` or for several.
+    It evaluates predictions for one :term:`target <Target>` or for several.
     :class:`~vassi.optimization.Scores` describes the scores of several targets.
 
     Attributes:
-        stages: When ``True``, score all stages that the postprocessing
-            function reports. When ``False``, score only the last one, whose
+        stages: When ``True``, evaluate all stages that the postprocessing
+            function reports. When ``False``, evaluate only the last one, whose
             predictions the ``scoring_function`` receives as well.
-        per_fold: When ``True``, score each fold as well as the whole dataset.
+        per_fold: When ``True``, evaluate each fold as well as the whole dataset.
             The folds are computed again from ``k``, ``random_state``,
             ``categories`` and ``group_by``.
         per_category: When ``True``, record the F1 of each category in addition
             to the two macro scores.
-        levels: The levels to score. Defaults to all three.
+        levels: The levels to evaluate. Defaults to all three.
         ignore: Names of annotated categories to leave out of every score, or a
             mapping from a target to such names, as in
             :func:`~vassi.optimization.make_scorer`. An ignored category that
@@ -771,7 +771,7 @@ class MetricsSpec:
         """Build a collector that records all scores.
 
         Returns:
-            An instance that scores every stage, fold and category at all
+            An instance that evaluates every stage, fold and category at all
             three levels.
 
         Example:
@@ -804,15 +804,15 @@ class MetricsSpec:
         dataset per setting. The keys can be any strings, and the result has
         the same keys.
 
-        The datasets are scored as they are. Predictions of one actor can
+        The datasets are evaluated as they are. Predictions of one actor can
         overlap between its dyads, and these overlaps are not removed. To
-        remove them before the scoring, call
+        remove them before the evaluation, call
         :meth:`~vassi.containers.dataset.PredictedDataset.resolve_overlapping_predictions`
         on the dataset.
 
         Args:
             stages: The discretized predictions of each stage, in the order of
-                the postprocessing. Only the last one is scored if the
+                the postprocessing. Only the last one is evaluated if the
                 ``stages`` flag of this instance is ``False``.
             k: Number of folds of the run. Required when ``per_fold`` is set,
                 ignored otherwise.
@@ -846,14 +846,14 @@ class MetricsSpec:
             ValueError: If ``per_category`` is set and the scores of two categories
                 would have the same name. This can only happen if the name of a
                 target contains a slash.
-            ValueError: If ``ignore`` names a target that a scored stage does
+            ValueError: If ``ignore`` names a target that an evaluated stage does
                 not have, or a category that its annotation configuration does
                 not list.
             TypeError: If ``ignore`` contains names for predictions with several
                 targets, or is a mapping by target for predictions with one.
 
         Warning:
-            To score the folds of a cross-prediction of several targets, pass
+            To evaluate the folds of a cross-prediction of several targets, pass
             the dataset with all of them. The folds of a single one, from
             :meth:`~vassi.containers.multi_target.MultiTargetDataset.target`,
             can differ from those of the run.

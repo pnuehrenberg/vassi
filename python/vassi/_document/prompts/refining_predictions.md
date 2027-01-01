@@ -1,6 +1,6 @@
-# Refining and scoring predictions
+# Refining and evaluating predictions
 
-Turn the probabilities of a classifier into labels without flicker, and score them
+Turn the probabilities of a classifier into labels without flicker, and compare them
 against your annotations. The guide smooths the probabilities, assigns a category to
 each timestamp, fills short gaps, resolves overlapping predictions of dyads, removes
 short intervals, and computes the F1 scores on three levels.
@@ -12,7 +12,7 @@ train side, and each actor was predicted by a model that was trained without it.
 The length of the smoothing window, the thresholds, the limits for gaps and durations,
 and the priority for overlaps are settings of the postprocessing. Choose them on the
 out-of-fold predictions, and do not use the test side for this choice. At the end, the
-guide scores the test side once with the fitted model and the chosen settings.
+guide evaluates the test side once with the fitted model and the chosen settings.
 `searching_for_settings.md` searches for settings of the model and the postprocessing
 together.
 
@@ -67,7 +67,7 @@ full, as the later commands do, before you use it. Pull
 > of my cross-validation over the training actors. The probabilities are noisy. Approach
 > starts and stops for a few timestamps at a time, and one actor is predicted to do two
 > things at once. Smooth the probabilities, apply thresholds, resolve the overlaps, and
-> score the result. Do not choose any setting on my test set. I want to score it only
+> evaluate the result. Do not choose any setting on my test set. I want to use it only
 > once, in the final evaluation.
 <!-- /agent-only -->
 
@@ -88,7 +88,7 @@ which data you use to choose the settings.
   answer different questions (see "The three F1 levels"). Report all three unless one
   matters for a stated reason.
 <!-- agent-only -->
-  If the user names one for such a reason, score that one. Otherwise let them weigh the
+  If the user names one for such a reason, use that one. Otherwise let them weigh the
   three.
 <!-- /agent-only -->
 - **Smoothing window and mode.** The length of the window in timestamps, a positive odd
@@ -109,12 +109,12 @@ which data you use to choose the settings.
 
 The script smooths the out-of-fold probabilities, assigns the labels, cleans them, and
 computes the scores, always in this order. `smooth` changes the probabilities and
-removes labels that were assigned before, and cleaning and scoring need these labels.
+removes labels that were assigned before, and cleaning and the evaluation need these labels.
 Every method returns a new dataset.
 
 The code blocks run in order as one script. It continues the script of
 `training_a_classifier.md`. Steps 1 to 5 use its `cv` (step 4). The choice of the
-settings and the final score also use its `train`, `test` and `by_animal` (step 1), its
+settings and the final evaluation also use its `train`, `test` and `by_animal` (step 1), its
 `model` and `cfg` (step 5), and the `extractor`.
 
 ### 1. Out-of-fold predictions (`cv`)
@@ -278,7 +278,7 @@ missed predictions.
 All three methods use labeled time only. By default, `with_annotations` labels every
 timestamp without an annotation as background, and a prediction there is compared with
 this label. With `gaps="unlabeled"`, this time stays unlabeled, and a false prediction
-there is not counted. If a target does not have labels in the scored data, all its
+there is not counted. If a target does not have labels in the evaluated data, all its
 categories get the value of `zero_division`. Check the `labeled` array first.
 
 `ignore=[...]` leaves out time that has a certain label, such as an annotated category
@@ -311,7 +311,7 @@ def label(predicted, *, params=None, window, threshold, min_duration=2):
 ```
 
 The highest of several scores is partly chance, more so with few animals and many
-combinations. `choose_postprocessing` therefore also scores the choice on animals that
+combinations. `choose_postprocessing` therefore also evaluates the choice on animals that
 did not take part in it. It divides the train animals into the folds of the
 cross-validation. The animals of a fold get the combination with the best score on the
 other folds. The function makes the folds again from the `random_state`, `k`, `group_by`
@@ -345,7 +345,7 @@ pl.Config.set_tbl_rows(-1)  # print all rows
 print(choice.summary)
 ```
 
-`choice.option` is the best combination on all train animals, for the final score.
+`choice.option` is the best combination on all train animals, for the final evaluation.
 `choice.summary` has the scores of the choice on animals that did not take part in it.
 
 `difference` in the summary is the gain over the first combination, for the
@@ -357,7 +357,7 @@ gain changes with them, repeat the cross-validation with other seeds, and pass a
 results, as in `{0: cv, 1: cv_1, 2: cv_2}`. The summary then also has the 95 % interval of
 the gain, from `low` to `high`.
 
-## Final score of the test side
+## Final evaluation on the test side
 
 Do this once, after all settings are chosen. `model` was trained on the whole train side
 in step 5 of `training_a_classifier.md`, and `cfg` is the config of its training rows.
@@ -384,7 +384,7 @@ The script above works without them.
 
 `k_fold` returns the folds of a `k_fold_predict` call if `k`, `group_by`, `categories`
 and `random_state` are the same. Pass the `actors` of a test part to `with_selection` of
-the refined predictions, and score the result. The `random_state` has to be an integer.
+the refined predictions, and evaluate the result. The `random_state` has to be an integer.
 With `None`, or with one `Generator` passed twice, the folds differ and the scores are
 wrong without an error.
 
@@ -449,7 +449,7 @@ argmax = smoothed.discretize()
 - `training_a_classifier.md` splits the animals, trains the model, and returns the
   out-of-fold predictions `cv`.
 - `reviewing_observations.md` shows the predictions in the video, and corrects intervals.
-- `several_targets.md` smooths, cleans and scores the predictions of several behaviors
+- `several_targets.md` smooths, cleans and evaluates the predictions of several behaviors
   that can occur at the same time.
 - `searching_for_settings.md` searches for settings of the model, the training rows and
   the postprocessing.

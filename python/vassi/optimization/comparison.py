@@ -6,7 +6,7 @@ settings and compares them seed by seed.
 :func:`~vassi.optimization.choose_postprocessing` compares options for the
 postprocessing on predictions that you have already.
 
-Both choose between postprocessing options without scoring the choice on the
+Both choose between postprocessing options without evaluating the choice on the
 actors that made it. The actors of each :term:`fold <Fold>`, one part of the
 cross-validation, get the option that is best on the other folds.
 """
@@ -119,10 +119,10 @@ def _score_run(
     collect: Callable[..., MetricsTree[Stage]] | None,
     fold_arguments: _FoldArguments,
 ) -> _RunScores:
-    """Score every option on all actors, and the choice between them on held-out ones.
+    """Evaluate every option on all actors, and the choice of one on held-out actors.
 
-    The actors of a fold get the labels of the option that scores best on the
-    other folds. The labels of all folds are then scored together, like those of
+    The actors of a fold get the labels of the option with the best score on the
+    other folds. The labels of all folds are then evaluated together, like those of
     one option. A single option is not chosen, and its scores are those of a trial.
     """
 
@@ -388,7 +388,7 @@ def choose_postprocessing(
     the individuals whose behavior is labeled, are divided into the
     :term:`folds <Fold>` of the cross-validation. The actors of a fold were
     predicted by the same model. Each fold gets the option with the highest score on
-    the other folds, and the predicted labels of all folds are then scored together.
+    the other folds, and the predicted labels of all folds are then evaluated together.
     The choice for a fold does not use its annotations. They were only used to train
     the models that predicted the other folds, as in every cross-validation. If
     ``low`` is above 0 in the row of the summary with the target ``score``, the
@@ -566,9 +566,9 @@ def _run_setting(
     task: _Task,
     params: ParamsPipeline,
 ) -> _RunScores:
-    """Cross-validate a setting with one seed, and score its options.
+    """Cross-validate a setting with one seed, and evaluate its options.
 
-    The scoring runs on made-up predictions first. An error in a function of the
+    The evaluation runs on made-up predictions first. An error in a function of the
     caller is then raised before the first model is fitted.
     """
     score = partial(
@@ -721,7 +721,7 @@ def compare_settings(
 
     With ``postprocessing_options``, the actors of each fold get the option with
     the highest score on the other folds, and the predicted labels of all folds are
-    then scored together. The choice of an option then does not make the scores too
+    then evaluated together. The choice of an option then does not make the scores too
     high. To compare more options without new models, use
     :func:`~vassi.optimization.choose_postprocessing`.
 
@@ -730,7 +730,7 @@ def compare_settings(
     how to write a script for them. Every rank returns the same result. If one of
     your functions raises an exception in a cross-validation, the call raises it
     with a note that names the setting and the seed. To find such errors early, the
-    postprocessing and the scoring run once with random probabilities before the
+    postprocessing and the evaluation run once with random probabilities before the
     first model of each cross-validation is fitted.
 
     ``storage_path`` is a folder for the scores, with one file for each finished

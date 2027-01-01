@@ -9,7 +9,7 @@ cross-validation with it, and gets a score. [Optuna](https://optuna.org), the li
 behind the search, proposes new combinations from the scores of earlier trials. The
 highest of many scores is partly chance. The guide therefore compares the best trials
 with your present settings in new cross-validations, and decides by a rule that you
-write down before the search. The final model is scored once, on the test side.
+write down before the search. The final model is evaluated once, on the test side.
 
 Check the annotations and choose the features first. A search cannot make up for
 inconsistent annotations or for features that do not describe a behavior. It takes as
@@ -407,8 +407,8 @@ model, cfg = train.fit(
 )
 ```
 
-Add the last block after all choices, because the test side is scored only once. Its
-animals did not take part in any choice. Report the three F1 levels too ("Final score of
+Add the last block after all choices, because the test side is used only once. Its
+animals did not take part in any choice. Report the three F1 levels too ("Final evaluation on
 the test side" in `refining_predictions.md`).
 
 ```python
@@ -436,7 +436,7 @@ new folder for the comparison too.
 The comparison also computes only what is missing. If a longer search has other best
 trials, it runs the cross-validations of these. Then apply your rule again. With each
 further comparison, it is more likely that a setting passes the rule by chance. Do not
-continue the search after you have scored the test side. The script would score it again
+continue the search after you have used the test side. The script would evaluate it again
 with other settings.
 
 ## Several targets (`SharedTreesClassifier`)

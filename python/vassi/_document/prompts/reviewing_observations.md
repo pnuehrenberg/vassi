@@ -70,7 +70,7 @@ first frame of each video.
 - **Annotations or predictions.** Correct the annotations if you want to train with
   them. For sessions without annotations, correct the predictions (see "Second round of
   training"). Corrected predictions are not independent annotations. Do not use them to
-  score the classifier that predicted them.
+  evaluate the classifier that predicted them.
 - **Which intervals to check.** If you only look at the predicted attacks, you find the
   false ones, but not the attacks that were missed. For these, look at the annotated
   attacks too.
@@ -247,7 +247,7 @@ above with its `dataset`, its `category_config` and the first annotations, here
 
 ### Predictions for the new session (`predict`)
 
-Leave out the rats in `test`, because you need them to score the second model. Of the
+Leave out the rats in `test`, because you need them to evaluate the second model. Of the
 other rats, `first` contains the dyads of the annotated session, and `new` those of all
 other sessions. Each category needs at least one interval in `first`. Each actor in
 `without_test.actors` is a pair of a session and a rat. If an id names different animals
@@ -364,9 +364,9 @@ unlabeled. If only a part of the time was scored in the first annotations, pass
 `gaps="unlabeled"` for `first` too.
 
 `sizes` in `sampling_fn` also limits the rows of the second round. To train with more
-rows, choose larger sizes. Then score the second model with `test`, as in "Final score of
-the test side" in `refining_predictions.md`. This score is for the final model. If you plan
-a second round, do not score the first model with `test`.
+rows, choose larger sizes. Then evaluate the second model with `test`, as in "Final
+evaluation on the test side" in `refining_predictions.md`. This evaluation is for the
+final model. If you plan a second round, do not evaluate the first model with `test`.
 
 ## Individuals and several targets
 
@@ -429,4 +429,4 @@ and the others are not drawn. Pass the file to see all of them.
 
 - `extraction_pipeline.md` computes the features of the dataset with the corrected
   annotations.
-- `refining_predictions.md` scores the predictions against the annotations.
+- `refining_predictions.md` compares the predictions with the annotations.

@@ -1,5 +1,5 @@
 .. meta::
-   :description: From tracks and annotations to a trained classifier, cleaned predictions and a score, in one short script.
+   :description: From tracks and annotations to a trained classifier, cleaned predictions and their evaluation, in one short script.
 
 Get started
 ===========
@@ -146,8 +146,8 @@ default, its method ``fit`` also has to accept weights for the timestamps as
 A cross-validation estimates the performance of the classifier on new animals, without
 the test animals. It takes the same function, see :doc:`guides/training_a_classifier`.
 
-Predictions and scores
-----------------------
+Predictions and evaluation
+--------------------------
 
 ``predict`` returns an :class:`~vassi.containers.dataset.AnnotatedPredictedDataset` with a
 probability for each category and timestamp. ``smooth`` averages the probabilities over
@@ -208,7 +208,7 @@ On Windows, add ``-X utf8`` if you write the output into a file, for example
 Your own data
 -------------
 
-:doc:`guides` has one guide for each step, from reading your tracks to scoring the
+:doc:`guides` has one guide for each step, from reading your tracks to evaluating the
 predictions. If you work with an AI agent such as Claude Code or Codex, tell it to run
 ``vassi document`` before it writes code. The section "Use with an AI agent" of the guides
 page describes this command.
