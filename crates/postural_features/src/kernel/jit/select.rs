@@ -1,15 +1,13 @@
 //! Emits constants, selects between components, and absolute values.
 
+use inkwell::IntPredicate;
 use inkwell::builder::Builder;
 use inkwell::context::Context;
-use inkwell::module::Module;
 use inkwell::values::PointerValue;
-use inkwell::{AddressSpace, IntPredicate};
-
-use crate::physical::ByteCode;
 
 use super::ctx_offsets;
 use super::loads::{LlvmEnv, lane_feature};
+use super::tables::emit_table_entry;
 use super::utils::{
     JitStackValue, emit_vector_fabs, get_scalar_fabs_intrinsic, load_ctx_field, splat_to_vector,
     zero_vector,
@@ -52,100 +50,42 @@ pub(super) fn emit_const<'ctx>(
 // Select Operations
 // ============================================================================
 
-/// Choose per lane by the table of `kind`.
-#[allow(clippy::too_many_arguments)]
+/// Choose per lane: where `takes_first` is true, the first value of `kind`.
 pub(super) fn emit_select_operation<'ctx>(
-    context: &'ctx Context,
-    module: Option<&Module<'ctx>>,
-    builder: &Builder<'ctx>,
+    env: &LlvmEnv<'_, 'ctx>,
     ctx_ptr: PointerValue<'ctx>,
     value: JitStackValue<'ctx>,
-    select_idx: usize,
+    takes_first: &[bool],
     lanes: u32,
     kind: SelectKind,
 ) -> JitStackValue<'ctx> {
-    let i64_type = context.i64_type();
+    let LlvmEnv {
+        context,
+        module,
+        builder,
+    } = *env;
     let i32_type = context.i32_type();
     let i8_type = context.i8_type();
     let f64_type = context.f64_type();
     let vec_type = f64_type.vec_type(lanes);
-    let ptr_type = context.ptr_type(AddressSpace::default());
 
-    let (ctx_offset, name_prefix) = match kind {
-        SelectKind::Flatten => (ctx_offsets::FLATTEN_SELECT_RESOLVED, "flatten"),
-        SelectKind::AbsSelective => (ctx_offsets::ABS_SELECT_RESOLVED, "abs"),
+    let name_prefix = match kind {
+        SelectKind::Flatten => "flatten",
+        SelectKind::AbsSelective => "abs",
     };
 
     let k_base = load_ctx_field(context, builder, ctx_ptr, ctx_offsets::K_BASE);
 
-    let resolved_ptr_ptr = unsafe {
-        builder
-            .build_gep(
-                i8_type,
-                ctx_ptr,
-                &[i64_type.const_int(ctx_offset as u64, false)],
-                &format!("{name_prefix}_resolved_ptr_ptr"),
-            )
-            .unwrap()
-    };
-    let resolved_base = builder
-        .build_load(
-            ptr_type,
-            resolved_ptr_ptr,
-            &format!("{name_prefix}_resolved_base"),
-        )
-        .unwrap()
-        .into_pointer_value();
+    let fabs_fn = matches!(kind, SelectKind::AbsSelective)
+        .then(|| get_scalar_fabs_intrinsic(context, module));
 
-    // resolved[select_idx], a byte per feature
-    let select_resolved_ptr_ptr = unsafe {
-        builder
-            .build_gep(
-                ptr_type,
-                resolved_base,
-                &[i64_type.const_int(select_idx as u64, false)],
-                &format!("{name_prefix}_select_ptr_ptr"),
-            )
-            .unwrap()
-    };
-    let select_resolved_ptr = builder
-        .build_load(
-            ptr_type,
-            select_resolved_ptr_ptr,
-            &format!("{name_prefix}_select_ptr"),
-        )
-        .unwrap()
-        .into_pointer_value();
-
-    let fabs_fn = if matches!(kind, SelectKind::AbsSelective) {
-        Some(get_scalar_fabs_intrinsic(
-            context,
-            module.expect("module required for AbsSelective"),
-        ))
-    } else {
-        None
-    };
-
-    let env = LlvmEnv { context, builder };
     let mut result_xs = vec_type.get_undef();
 
     for i in 0..lanes {
-        let k = lane_feature(&env, k_base, i);
+        let k = lane_feature(env, k_base, i);
 
-        let cond_ptr = unsafe {
-            builder
-                .build_gep(
-                    i8_type,
-                    select_resolved_ptr,
-                    &[k],
-                    &format!("{name_prefix}_cond_ptr_{i}"),
-                )
-                .unwrap()
-        };
-        let cond_byte = builder
-            .build_load(i8_type, cond_ptr, &format!("{name_prefix}_cond_byte_{i}"))
-            .unwrap()
-            .into_int_value();
+        let cond_byte =
+            emit_table_entry(env, takes_first, 0, k, i8_type, "cond_byte").into_int_value();
         let cond = builder
             .build_int_compare(
                 IntPredicate::NE,
@@ -223,54 +163,50 @@ pub(super) fn emit_select_operation<'ctx>(
     JitStackValue { xs: result_xs, ys }
 }
 
-/// Absolute value of a scalar: of every feature, or of those in the mask `select_idx`.
-#[allow(clippy::too_many_arguments)]
+/// Absolute value of a scalar: of every feature, or of those where `taken` is true.
 pub(super) fn emit_scalar_abs<'ctx>(
-    context: &'ctx Context,
-    module: &Module<'ctx>,
-    builder: &Builder<'ctx>,
+    env: &LlvmEnv<'_, 'ctx>,
     ctx_ptr: PointerValue<'ctx>,
-    _bytecode: &ByteCode,
     v: JitStackValue<'ctx>,
-    select_idx: Option<u32>,
+    taken: Option<&[bool]>,
     lanes: u32,
 ) -> JitStackValue<'ctx> {
-    match select_idx {
+    let LlvmEnv {
+        context,
+        module,
+        builder,
+    } = *env;
+    match taken {
         None => {
             let abs_result = emit_vector_fabs(context, module, builder, v.xs, lanes);
             let ys = zero_vector(context, builder, lanes);
             JitStackValue { xs: abs_result, ys }
         }
-        Some(idx) => emit_select_operation(
-            context,
-            Some(module),
-            builder,
-            ctx_ptr,
-            v,
-            idx as usize,
-            lanes,
-            SelectKind::AbsSelective,
-        ),
+        Some(taken) => {
+            emit_select_operation(env, ctx_ptr, v, taken, lanes, SelectKind::AbsSelective)
+        }
     }
 }
 
 /// Absolute value of a vector.
 ///
-/// Without `select_idx` it applies to the components `abs_x` and `abs_y` of every
-/// feature, and with it to both components of the features in the mask.
-#[allow(clippy::too_many_arguments)]
+/// Without `taken` it applies to the components `abs_x` and `abs_y` of every feature, and
+/// with it to both components of the features where it is true.
 pub(super) fn emit_vector_abs<'ctx>(
-    context: &'ctx Context,
-    module: &Module<'ctx>,
-    builder: &Builder<'ctx>,
+    env: &LlvmEnv<'_, 'ctx>,
     ctx_ptr: PointerValue<'ctx>,
     v: JitStackValue<'ctx>,
-    select_idx: Option<u32>,
+    taken: Option<&[bool]>,
     abs_x: bool,
     abs_y: bool,
     lanes: u32,
 ) -> JitStackValue<'ctx> {
-    match select_idx {
+    let LlvmEnv {
+        context,
+        module,
+        builder,
+    } = *env;
+    match taken {
         None => {
             let xs = if abs_x {
                 emit_vector_fabs(context, module, builder, v.xs, lanes)
@@ -284,31 +220,27 @@ pub(super) fn emit_vector_abs<'ctx>(
             };
             JitStackValue { xs, ys }
         }
-        Some(idx) => {
+        Some(taken) => {
             // A select works on xs. The second call gets ys in their place.
             let result_xs = emit_select_operation(
-                context,
-                Some(module),
-                builder,
+                env,
                 ctx_ptr,
                 JitStackValue {
                     xs: v.xs,
                     ys: zero_vector(context, builder, lanes),
                 },
-                idx as usize,
+                taken,
                 lanes,
                 SelectKind::AbsSelective,
             );
             let result_ys = emit_select_operation(
-                context,
-                Some(module),
-                builder,
+                env,
                 ctx_ptr,
                 JitStackValue {
                     xs: v.ys,
                     ys: zero_vector(context, builder, lanes),
                 },
-                idx as usize,
+                taken,
                 lanes,
                 SelectKind::AbsSelective,
             );

@@ -6,6 +6,7 @@
 mod common;
 
 use common::{EPSILON, make_test_data};
+use ndarray::Array2;
 use postural_features::builder::{ExprBuilder, cached_point, cached_scalar, cached_vector};
 use postural_features::concatenate;
 use postural_features::prelude::*;
@@ -290,5 +291,26 @@ fn test_select_scalar_after_magnitude() {
                 "t={t}: orig[{orig_k}] {orig} vs sel[{sel_k}] {sel}"
             );
         }
+    }
+}
+
+/// Two reads of the same points share a load. Here they differ for one of 100 features.
+#[test]
+fn reads_that_differ_for_one_feature_keep_their_values() {
+    const MOVED: usize = 100;
+    let values = Array2::from_shape_fn((1, MOVED + 1), |(_, n)| n as f64);
+    let inputs = InputData::new().add_scalar("x", values.view()).unwrap();
+    let x = ExprBuilder::<Scalar>::new("x", MOVED + 1);
+    for feature in [1, 50, 99] {
+        let first: Vec<usize> = (0..MOVED).collect();
+        let mut second = first.clone();
+        second[feature] = MOVED;
+        let read = |points: &[usize]| x.select(points).unwrap();
+        let kernel = read(&first).subtract(&read(&second)).unwrap().compile();
+
+        let mut expected = vec![0.0; MOVED];
+        expected[feature] = feature as f64 - MOVED as f64;
+        let result = kernel.unwrap().compute(&inputs, None).unwrap();
+        assert_eq!(result.as_slice().unwrap(), expected, "feature {feature}");
     }
 }

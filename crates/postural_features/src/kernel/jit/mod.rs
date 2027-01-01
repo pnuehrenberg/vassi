@@ -10,6 +10,7 @@ mod loads;
 mod rows;
 mod select;
 pub(crate) mod simd;
+mod tables;
 pub(crate) mod utils;
 
 pub(crate) use compiler::JitCompiler;
@@ -22,21 +23,14 @@ mod ctx_offsets {
     pub const K_BASE: usize = 8;
     pub const SOURCES: usize = 16;
     pub const T_LEN: usize = 24;
-    pub const LOAD_RESOLVED: usize = 32;
-    pub const SHIFT_RESOLVED: usize = 40;
-    pub const SOURCE_STRIDES: usize = 48;
-    pub const STATIC_SOURCES: usize = 56;
-    pub const STATIC_LOAD_RESOLVED: usize = 64;
-    pub const STATIC_SOURCE_STRIDES: usize = 72;
-    pub const FLATTEN_SELECT_RESOLVED: usize = 80;
-    pub const ABS_SELECT_RESOLVED: usize = 88;
-    pub const CACHE_VALUES: usize = 96;
+    pub const SOURCE_STRIDES: usize = 32;
+    pub const STATIC_SOURCES: usize = 40;
+    pub const STATIC_SOURCE_STRIDES: usize = 48;
+    pub const CACHE_VALUES: usize = 56;
 }
 
 /// Sizes and field offsets of the other structs the generated code reads.
 mod struct_layout {
-    pub const LOAD_RESOLVED_SIZE: usize = 16;
-    pub const LOAD_RESOLVED_SHIFT_OFFSET: usize = 8;
     pub const SOURCE_STRIDES_SIZE: usize = 16;
     pub const SOURCE_STRIDES_N_STRIDE_OFFSET: usize = 8;
     pub const COORD_Y_OFFSET: usize = 8;
@@ -44,8 +38,7 @@ mod struct_layout {
 
 /// What the generated code gets for a timestamp.
 ///
-/// `execute_all` stores the batch, the tables and the buffer of the caches in it. The
-/// feature `k` of a table is a feature of the section that is computed.
+/// `execute_all` stores the batch and the buffer of the caches in it.
 #[repr(C)]
 pub(crate) struct JitContext {
     /// Timestamp to compute
@@ -56,34 +49,14 @@ pub(crate) struct JitContext {
     pub sources: *const *const f64,
     /// Number of timestamps of the input
     pub t_len: usize,
-    /// `load_resolved[load_idx][k]`: the point the feature k reads and its time shift
-    pub load_resolved: *const *const LoadResolved,
-    /// `shift_resolved[shift_idx][k]`: the time span the feature k is divided by
-    pub shift_resolved: *const *const f64,
     /// `source_strides[source_idx]`
     pub source_strides: *const SourceStrides,
     /// Address of each static source. A source has the shape N×2, or N×1 for scalars
     pub static_sources: *const *const f64,
-    /// `static_load_resolved[load_idx][k]`: the point the feature k reads
-    pub static_load_resolved: *const *const usize,
     /// `static_source_strides[source_idx]`: stride of the point axis, in bytes
     pub static_source_strides: *const usize,
-    /// `flatten_select_resolved[select_idx][k]`: 1 for x, 0 for y
-    pub flatten_select_resolved: *const *const u8,
-    /// `abs_select_resolved[select_idx][k]`: 1 where the absolute value is taken
-    pub abs_select_resolved: *const *const u8,
     /// The values of all caches, see [`CachePlace`](loads::CachePlace)
     pub cache_values: *mut f64,
-}
-
-/// What a load reads for one feature.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct LoadResolved {
-    /// Point of the source
-    pub n_idx: usize,
-    /// Time shift
-    pub shift: i32,
 }
 
 /// Strides of a source, in bytes.
@@ -113,14 +86,9 @@ impl JitContext {
             k_base: 0,
             sources,
             t_len,
-            load_resolved: std::ptr::null(),
-            shift_resolved: std::ptr::null(),
             source_strides,
             static_sources,
-            static_load_resolved: std::ptr::null(),
             static_source_strides,
-            flatten_select_resolved: std::ptr::null(),
-            abs_select_resolved: std::ptr::null(),
             cache_values: std::ptr::null_mut(),
         }
     }
@@ -133,13 +101,7 @@ mod tests {
 
     #[test]
     fn test_jit_context_size() {
-        assert_eq!(std::mem::size_of::<JitContext>(), 8 * 13);
-    }
-
-    #[test]
-    fn test_load_resolved_size() {
-        // usize + i32, but padded to alignment
-        assert_eq!(std::mem::size_of::<LoadResolved>(), 16); // usize(8) + i32(4) + padding(4)
+        assert_eq!(std::mem::size_of::<JitContext>(), 8 * 8);
     }
 
     #[test]
@@ -154,14 +116,6 @@ mod tests {
         assert_eq!(ctx_offsets::SOURCES, offset_of!(JitContext, sources));
         assert_eq!(ctx_offsets::T_LEN, offset_of!(JitContext, t_len));
         assert_eq!(
-            ctx_offsets::LOAD_RESOLVED,
-            offset_of!(JitContext, load_resolved)
-        );
-        assert_eq!(
-            ctx_offsets::SHIFT_RESOLVED,
-            offset_of!(JitContext, shift_resolved)
-        );
-        assert_eq!(
             ctx_offsets::SOURCE_STRIDES,
             offset_of!(JitContext, source_strides)
         );
@@ -170,20 +124,8 @@ mod tests {
             offset_of!(JitContext, static_sources)
         );
         assert_eq!(
-            ctx_offsets::STATIC_LOAD_RESOLVED,
-            offset_of!(JitContext, static_load_resolved)
-        );
-        assert_eq!(
             ctx_offsets::STATIC_SOURCE_STRIDES,
             offset_of!(JitContext, static_source_strides)
-        );
-        assert_eq!(
-            ctx_offsets::FLATTEN_SELECT_RESOLVED,
-            offset_of!(JitContext, flatten_select_resolved)
-        );
-        assert_eq!(
-            ctx_offsets::ABS_SELECT_RESOLVED,
-            offset_of!(JitContext, abs_select_resolved)
         );
         assert_eq!(
             ctx_offsets::CACHE_VALUES,
@@ -193,14 +135,6 @@ mod tests {
 
     #[test]
     fn test_struct_layout_constants() {
-        assert_eq!(
-            struct_layout::LOAD_RESOLVED_SIZE,
-            std::mem::size_of::<LoadResolved>()
-        );
-        assert_eq!(
-            struct_layout::LOAD_RESOLVED_SHIFT_OFFSET,
-            offset_of!(LoadResolved, shift)
-        );
         assert_eq!(
             struct_layout::SOURCE_STRIDES_SIZE,
             std::mem::size_of::<SourceStrides>()

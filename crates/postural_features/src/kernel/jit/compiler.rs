@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 
 use inkwell::builder::Builder;
 use inkwell::context::Context;
@@ -19,7 +20,7 @@ use inkwell::{AddressSpace, IntPredicate, OptimizationLevel};
 
 use super::simd::{SimdConfig, SimdError};
 use crate::physical::{
-    ByteCode, BytecodeError, Instruction, Section, ShiftArityMismatch, SlotOverflow,
+    ByteCode, BytecodeError, CacheProgram, Instruction, Section, ShiftArityMismatch, SlotOverflow,
     SourceDeclarationConflict, UnmaterializedCacheOffset, divide_kernel,
 };
 
@@ -39,6 +40,7 @@ use super::rows::{emit_enter_row_scope, emit_row_mask, timestamp_rows};
 use super::select::{
     SelectKind, emit_const, emit_scalar_abs, emit_select_operation, emit_vector_abs,
 };
+use super::tables::locate_tables;
 use super::utils::JitStackValue;
 
 // ============================================================================
@@ -141,25 +143,23 @@ impl JitCompiler {
     ///
     /// It computes the caches in order, and stores the entries that something reads in one
     /// buffer. Then it writes the main features to the output. Each of these programs is
-    /// divided into sections. Before each section it stores the index tables of the section
-    /// in the context.
+    /// divided into sections, whose tables the kernel keeps for the compiled code.
     ///
     /// # Arguments
     ///
-    /// * `cache_bytecodes` - The ByteCode of each cache. A cache comes after the caches
-    ///   it reads.
+    /// * `caches` - The program of each cache. A cache comes after the caches it reads.
     /// * `main_bytecode` - The ByteCode of the main expression.
     /// * `main_num_features` - Number of output features of the main expression.
     pub(crate) fn compile(
         self,
-        cache_bytecodes: &[ByteCode],
+        caches: &[CacheProgram],
         main_bytecode: &ByteCode,
         main_num_features: usize,
     ) -> Result<JitKernel, JitError> {
         let simd_config = SimdConfig::detect()?;
         let lanes = simd_config.lanes;
-        let programs = divide_kernel(cache_bytecodes, main_bytecode, main_num_features);
-        let (caches, num_cache_values) = place_caches(&programs, cache_bytecodes);
+        let programs = divide_kernel(caches, main_bytecode, main_num_features);
+        let (places, num_cache_values) = place_caches(caches);
         let context = Box::new(Context::create());
         let is_scalar = main_bytecode.is_scalar_output();
         #[cfg(test)]
@@ -186,7 +186,7 @@ impl JitCompiler {
                 module: &module,
                 builder: &builder,
                 ctx_ptr,
-                caches: &caches,
+                caches: &places,
                 lanes,
                 #[cfg(test)]
                 evaluated_values: 0,
@@ -198,10 +198,9 @@ impl JitCompiler {
                 BatchOutput::Pairs(output_ptr)
             });
 
-            for (i, (sections, output)) in programs.iter().zip(&outputs).enumerate() {
-                for (j, section) in sections.iter().enumerate() {
-                    let name = format!("program_{i}_section_{j}");
-                    execute_all.emit_section(&name, section, output)?;
+            for (sections, output) in programs.iter().zip(&outputs) {
+                for section in sections {
+                    execute_all.emit_section(section, output)?;
                 }
             }
             #[cfg(test)]
@@ -230,6 +229,7 @@ impl JitCompiler {
 
         Ok(JitKernel {
             _context: context,
+            _programs: programs,
             execute_all,
             num_cache_values,
             #[cfg(test)]
@@ -239,19 +239,15 @@ impl JitCompiler {
 }
 
 /// Put the values of the caches one after another. Returns the place of each cache, and the
-/// number of all values. `programs` are the sections of the caches and of the main
-/// expression.
-fn place_caches(
-    programs: &[Vec<Section>],
-    cache_bytecodes: &[ByteCode],
-) -> (Vec<CachePlace>, usize) {
-    let mut places = Vec::with_capacity(cache_bytecodes.len());
+/// number of all values.
+fn place_caches(caches: &[CacheProgram]) -> (Vec<CachePlace>, usize) {
+    let mut places = Vec::with_capacity(caches.len());
     let mut end = 0;
-    for (sections, bytecode) in programs.iter().zip(cache_bytecodes) {
-        let num_entries: usize = sections.iter().map(|section| section.places.len()).sum();
+    for cache in caches {
+        let num_entries = cache.entries.len();
         let xs = end;
         end += num_entries;
-        let ys = (!bytecode.is_scalar_output()).then_some(end);
+        let ys = (!cache.bytecode.is_scalar_output()).then_some(end);
         if ys.is_some() {
             end += num_entries;
         }
@@ -296,9 +292,11 @@ fn verified_execution_engine<'ctx>(
             e.to_string_lossy()
         ))
     })?;
-    module
+    let engine = module
         .create_jit_execution_engine(OptimizationLevel::Aggressive)
-        .map_err(|e| JitError::Module(e.to_string()))
+        .map_err(|e| JitError::Module(e.to_string()))?;
+    locate_tables(&module, &engine);
+    Ok(engine)
 }
 
 // ============================================================================
@@ -339,6 +337,7 @@ impl<'ctx> ExecuteAll<'_, 'ctx> {
     fn cache_outputs(&self) -> Vec<BatchOutput<'ctx>> {
         let env = LlvmEnv {
             context: self.context,
+            module: self.module,
             builder: self.builder,
         };
         let from = |first| cache_values_from(&env, self.ctx_ptr, first);
@@ -374,41 +373,42 @@ impl<'ctx> ExecuteAll<'_, 'ctx> {
     /// Compute the features of a section, in full batches and one batch for the rest.
     fn emit_section(
         &mut self,
-        name: &str,
         section: &Section,
         output: &BatchOutput<'ctx>,
     ) -> Result<(), JitError> {
         let bytecode = &section.bytecode;
-        let tables = embed_bytecode_tables(self.context, self.module, name, bytecode);
-        store_section_tables(self.builder, self.ctx_ptr, &tables)?;
-
         let places = &section.places;
         let is_a_row = places.windows(2).all(|pair| pair[1] == pair[0] + 1);
-        let (output, table) = if is_a_row {
+        let (output, places_if_apart) = if is_a_row {
             (&self.output_from(output, places[0])?, None)
         } else {
-            let name = format!("{name}_places");
-            let table = embed_indices(self.context, self.module, &name, places);
-            (output, Some(table))
+            (output, Some(&places[..]))
         };
 
         let lanes = self.lanes as usize;
         let full_batches = places.len() / lanes;
         let rest = places.len() % lanes;
         if full_batches > 0 {
-            self.emit_batches(bytecode, 0, full_batches, self.lanes, output, table)?;
+            self.emit_batches(
+                bytecode,
+                0,
+                full_batches,
+                self.lanes,
+                output,
+                places_if_apart,
+            )?;
         }
         if rest > 0 {
             let first = full_batches * lanes;
-            self.emit_batches(bytecode, first, 1, rest as u32, output, table)?;
+            self.emit_batches(bytecode, first, 1, rest as u32, output, places_if_apart)?;
         }
         Ok(())
     }
 
     /// Compute `batches` batches of `lanes` features each, from the feature `first` on.
     ///
-    /// `places` is a table with the place of each feature in `output`. Without it, the
-    /// features stand in a row.
+    /// `places` has the place of each feature in `output`. Without it, the features stand in
+    /// a row.
     fn emit_batches(
         &mut self,
         bytecode: &ByteCode,
@@ -416,7 +416,7 @@ impl<'ctx> ExecuteAll<'_, 'ctx> {
         batches: usize,
         lanes: u32,
         output: &BatchOutput<'ctx>,
-        places: Option<PointerValue<'ctx>>,
+        places: Option<&[usize]>,
     ) -> Result<(), JitError> {
         let function = build_batch_function(
             self.context,
@@ -555,274 +555,6 @@ fn store_ctx_field<'ctx>(
     Ok(())
 }
 
-/// Embed a `load_resolved` table as LLVM global constants.
-///
-/// Each inner `Vec<(usize, i32)>` becomes a global `[{i64, i32} x N]` array.
-/// Returns a pointer array global pointing to each inner array.
-fn embed_load_resolved_globals<'ctx>(
-    context: &'ctx Context,
-    module: &Module<'ctx>,
-    prefix: &str,
-    load_resolved: &[Vec<(usize, i32)>],
-) -> PointerValue<'ctx> {
-    let ptr_type = context.ptr_type(AddressSpace::default());
-
-    if load_resolved.is_empty() {
-        return ptr_type.const_null();
-    }
-
-    let struct_type = context.struct_type(
-        &[context.i64_type().into(), context.i32_type().into()],
-        false,
-    );
-
-    let mut ptrs: Vec<PointerValue<'ctx>> = Vec::with_capacity(load_resolved.len());
-    for (i, entries) in load_resolved.iter().enumerate() {
-        if entries.is_empty() {
-            ptrs.push(ptr_type.const_null());
-            continue;
-        }
-        let values: Vec<_> = entries
-            .iter()
-            .map(|(n, s)| {
-                struct_type.const_named_struct(&[
-                    context.i64_type().const_int(*n as u64, false).into(),
-                    context.i32_type().const_int(*s as u64, true).into(),
-                ])
-            })
-            .collect();
-        let array_type = struct_type.array_type(values.len() as u32);
-        let init = struct_type.const_array(&values);
-        let name = format!("{prefix}_load_resolved_{i}");
-        let global = module.add_global(array_type, None, &name);
-        global.set_initializer(&init);
-        global.set_constant(true);
-        global.set_unnamed_addr(true);
-        ptrs.push(global.as_pointer_value());
-    }
-
-    let outer_name = format!("{prefix}_load_resolved_ptrs");
-    embed_ptr_array(context, module, &outer_name, &ptrs)
-}
-
-/// Embed a `Vec<Vec<f64>>` table (shift_resolved) as LLVM global constants.
-fn embed_f64_table_globals<'ctx>(
-    context: &'ctx Context,
-    module: &Module<'ctx>,
-    prefix: &str,
-    table_name: &str,
-    data: &[Vec<f64>],
-) -> PointerValue<'ctx> {
-    let ptr_type = context.ptr_type(AddressSpace::default());
-    let f64_type = context.f64_type();
-
-    if data.is_empty() {
-        return ptr_type.const_null();
-    }
-
-    let mut ptrs: Vec<PointerValue<'ctx>> = Vec::with_capacity(data.len());
-    for (i, entries) in data.iter().enumerate() {
-        if entries.is_empty() {
-            ptrs.push(ptr_type.const_null());
-            continue;
-        }
-        let values: Vec<_> = entries.iter().map(|&v| f64_type.const_float(v)).collect();
-        let array_type = f64_type.array_type(values.len() as u32);
-        let init = f64_type.const_array(&values);
-        let name = format!("{prefix}_{table_name}_{i}");
-        let global = module.add_global(array_type, None, &name);
-        global.set_initializer(&init);
-        global.set_constant(true);
-        global.set_unnamed_addr(true);
-        ptrs.push(global.as_pointer_value());
-    }
-
-    let outer_name = format!("{prefix}_{table_name}_ptrs");
-    embed_ptr_array(context, module, &outer_name, &ptrs)
-}
-
-/// Embed an array of indices as a constant and return its address. The address of an
-/// empty array is null.
-fn embed_indices<'ctx>(
-    context: &'ctx Context,
-    module: &Module<'ctx>,
-    name: &str,
-    indices: &[usize],
-) -> PointerValue<'ctx> {
-    if indices.is_empty() {
-        return context.ptr_type(AddressSpace::default()).const_null();
-    }
-    let i64_type = context.i64_type();
-    let values: Vec<_> = indices
-        .iter()
-        .map(|&index| i64_type.const_int(index as u64, false))
-        .collect();
-    let global = module.add_global(i64_type.array_type(values.len() as u32), None, name);
-    global.set_initializer(&i64_type.const_array(&values));
-    global.set_constant(true);
-    global.set_unnamed_addr(true);
-    global.as_pointer_value()
-}
-
-/// Embed a `Vec<Vec<usize>>` table (static_load_resolved) as LLVM global constants.
-fn embed_usize_table_globals<'ctx>(
-    context: &'ctx Context,
-    module: &Module<'ctx>,
-    prefix: &str,
-    table_name: &str,
-    data: &[Vec<usize>],
-) -> PointerValue<'ctx> {
-    if data.is_empty() {
-        return context.ptr_type(AddressSpace::default()).const_null();
-    }
-
-    let ptrs: Vec<PointerValue<'ctx>> = data
-        .iter()
-        .enumerate()
-        .map(|(i, entries)| {
-            let name = format!("{prefix}_{table_name}_{i}");
-            embed_indices(context, module, &name, entries)
-        })
-        .collect();
-
-    let outer_name = format!("{prefix}_{table_name}_ptrs");
-    embed_ptr_array(context, module, &outer_name, &ptrs)
-}
-
-/// Embed a `Vec<Vec<bool>>` table (flatten/abs select) as LLVM global constants.
-fn embed_bool_table_globals<'ctx>(
-    context: &'ctx Context,
-    module: &Module<'ctx>,
-    prefix: &str,
-    table_name: &str,
-    data: &[Vec<bool>],
-) -> PointerValue<'ctx> {
-    let ptr_type = context.ptr_type(AddressSpace::default());
-    let i8_type = context.i8_type();
-
-    if data.is_empty() {
-        return ptr_type.const_null();
-    }
-
-    let mut ptrs: Vec<PointerValue<'ctx>> = Vec::with_capacity(data.len());
-    for (i, entries) in data.iter().enumerate() {
-        if entries.is_empty() {
-            ptrs.push(ptr_type.const_null());
-            continue;
-        }
-        let values: Vec<_> = entries
-            .iter()
-            .map(|&v| i8_type.const_int(v as u64, false))
-            .collect();
-        let array_type = i8_type.array_type(values.len() as u32);
-        let init = i8_type.const_array(&values);
-        let name = format!("{prefix}_{table_name}_{i}");
-        let global = module.add_global(array_type, None, &name);
-        global.set_initializer(&init);
-        global.set_constant(true);
-        global.set_unnamed_addr(true);
-        ptrs.push(global.as_pointer_value());
-    }
-
-    let outer_name = format!("{prefix}_{table_name}_ptrs");
-    embed_ptr_array(context, module, &outer_name, &ptrs)
-}
-
-/// Create an LLVM global constant array of pointers.
-fn embed_ptr_array<'ctx>(
-    context: &'ctx Context,
-    module: &Module<'ctx>,
-    name: &str,
-    ptrs: &[PointerValue<'ctx>],
-) -> PointerValue<'ctx> {
-    let ptr_type = context.ptr_type(AddressSpace::default());
-    let array_type = ptr_type.array_type(ptrs.len() as u32);
-    let init = ptr_type.const_array(ptrs);
-    let global = module.add_global(array_type, None, name);
-    global.set_initializer(&init);
-    global.set_constant(true);
-    global.set_unnamed_addr(true);
-    global.as_pointer_value()
-}
-
-/// Addresses of the index tables of a section, embedded as constants. A section has no
-/// concatenate select.
-struct EmbeddedTables<'ctx> {
-    load_resolved: PointerValue<'ctx>,
-    shift_resolved: PointerValue<'ctx>,
-    static_load_resolved: PointerValue<'ctx>,
-    flatten_select: PointerValue<'ctx>,
-    abs_select: PointerValue<'ctx>,
-}
-
-fn embed_bytecode_tables<'ctx>(
-    context: &'ctx Context,
-    module: &Module<'ctx>,
-    prefix: &str,
-    bytecode: &ByteCode,
-) -> EmbeddedTables<'ctx> {
-    EmbeddedTables {
-        load_resolved: embed_load_resolved_globals(
-            context,
-            module,
-            prefix,
-            bytecode.load_resolved(),
-        ),
-        shift_resolved: embed_f64_table_globals(
-            context,
-            module,
-            prefix,
-            "shift_resolved",
-            bytecode.shift_resolved(),
-        ),
-        static_load_resolved: embed_usize_table_globals(
-            context,
-            module,
-            prefix,
-            "static_load_resolved",
-            bytecode.static_load_resolved(),
-        ),
-        flatten_select: embed_bool_table_globals(
-            context,
-            module,
-            prefix,
-            "flatten_select",
-            bytecode.flatten_select_resolved(),
-        ),
-        abs_select: embed_bool_table_globals(
-            context,
-            module,
-            prefix,
-            "abs_select",
-            bytecode.abs_select_resolved(),
-        ),
-    }
-}
-
-/// Store the tables of a section in the context.
-fn store_section_tables<'ctx>(
-    builder: &Builder<'ctx>,
-    ctx_ptr: PointerValue<'ctx>,
-    tables: &EmbeddedTables<'ctx>,
-) -> Result<(), JitError> {
-    for (offset, table) in [
-        (ctx_offsets::LOAD_RESOLVED, tables.load_resolved),
-        (ctx_offsets::SHIFT_RESOLVED, tables.shift_resolved),
-        (
-            ctx_offsets::STATIC_LOAD_RESOLVED,
-            tables.static_load_resolved,
-        ),
-        (ctx_offsets::FLATTEN_SELECT_RESOLVED, tables.flatten_select),
-        (ctx_offsets::ABS_SELECT_RESOLVED, tables.abs_select),
-    ] {
-        // The address of an empty table is null. The instructions do not read it.
-        if !table.is_null() {
-            store_ctx_field(builder, ctx_ptr, offset, table)?;
-        }
-    }
-    Ok(())
-}
-
 // ============================================================================
 // Function Builders
 // ============================================================================
@@ -830,15 +562,14 @@ fn store_section_tables<'ctx>(
 /// Build the function that computes `lanes` features of a bytecode and stores them as in
 /// `output`: `fn(ctx, values)`, or `fn(ctx, xs, ys)` for x and y values apart.
 ///
-/// The features stand in a row from these addresses on, or each at its place in the table
-/// `places`.
+/// The features stand in a row from these addresses on, or each at its place in `places`.
 fn build_batch_function<'ctx>(
     context: &'ctx Context,
     module: &Module<'ctx>,
     bytecode: &ByteCode,
     caches: &[CachePlace],
     output: &BatchOutput<'ctx>,
-    places: Option<PointerValue<'ctx>>,
+    places: Option<&[usize]>,
     lanes: u32,
 ) -> FunctionValue<'ctx> {
     let ptr_type = context.ptr_type(AddressSpace::default());
@@ -849,7 +580,12 @@ fn build_batch_function<'ctx>(
     builder.position_at_end(context.append_basic_block(function, "entry"));
     let param = |i| function.get_nth_param(i).unwrap().into_pointer_value();
 
-    let result = process_instructions(context, module, &builder, bytecode, caches, param(0), lanes);
+    let env = LlvmEnv {
+        context,
+        module,
+        builder: &builder,
+    };
+    let result = process_instructions(&env, bytecode, caches, param(0), lanes);
 
     // The values to store, and how many of them stand side by side for each feature.
     let stores = match output {
@@ -862,11 +598,7 @@ fn build_batch_function<'ctx>(
             vec![(param(1), pairs, 2)]
         }
     };
-    let env = LlvmEnv {
-        context,
-        builder: &builder,
-    };
-    let places = places.map(|table| emit_load_places(&env, param(0), table, lanes));
+    let places = places.map(|places| emit_load_places(&env, param(0), places, lanes));
     for (address, values, width) in stores {
         match &places {
             None => store_values(&builder, address, values),
@@ -932,7 +664,7 @@ fn pop_stack<'ctx>(stack: &mut Vec<JitStackValue<'ctx>>) -> JitStackValue<'ctx> 
 /// Two loads with one key read the same values wherever they are computed for
 /// the same rows. The width of a read is not part of its key: bytecode
 /// finalization refuses one source declared at two widths.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum LoadKey<'a> {
     Temporal {
         source_idx: u32,
@@ -946,6 +678,32 @@ enum LoadKey<'a> {
         cache_idx: u32,
         resolved: &'a [usize],
     },
+}
+
+/// The hash takes at most 16 entries of a table, which are spread over it. Most tables
+/// differ in one of them, and the comparison of two keys finds any other difference.
+impl Hash for LoadKey<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        fn hash_load<T: Hash>(index: u32, table: &[T], state: &mut impl Hasher) {
+            index.hash(state);
+            let step = table.len().div_ceil(16).max(1);
+            table.iter().step_by(step).for_each(|e| e.hash(state));
+        }
+        match *self {
+            LoadKey::Temporal {
+                source_idx,
+                resolved,
+            } => hash_load(source_idx, resolved, state),
+            LoadKey::Static {
+                source_idx,
+                resolved,
+            } => hash_load(source_idx, resolved, state),
+            LoadKey::Cache {
+                cache_idx,
+                resolved,
+            } => hash_load(cache_idx, resolved, state),
+        }
+    }
 }
 
 impl<'a> LoadKey<'a> {
@@ -1007,21 +765,22 @@ impl<'ctx> RowScope<'_, 'ctx> {
 /// operand per feature it reduces, and over the pairs of two point sets those
 /// repetitions read each point many times.
 fn process_instructions<'ctx>(
-    context: &'ctx Context,
-    module: &Module<'ctx>,
-    builder: &Builder<'ctx>,
+    env: &LlvmEnv<'_, 'ctx>,
     bytecode: &ByteCode,
     caches: &[CachePlace],
     ctx_ptr: PointerValue<'ctx>,
     lanes: u32,
 ) -> JitStackValue<'ctx> {
+    let LlvmEnv {
+        context,
+        module,
+        builder,
+    } = *env;
     let mut stack: Vec<JitStackValue<'ctx>> = Vec::with_capacity(8);
-
-    let env = LlvmEnv { context, builder };
 
     // An edge fill pushes the rows it picks and the mask closing it pops them
     // again. Every load reads from the top of this stack.
-    let mut scopes = vec![RowScope::at(timestamp_rows(&env, ctx_ptr, lanes))];
+    let mut scopes = vec![RowScope::at(timestamp_rows(env, ctx_ptr, lanes))];
 
     for instr in bytecode.instructions() {
         let load_key = LoadKey::of(*instr, bytecode);
@@ -1046,11 +805,11 @@ fn process_instructions<'ctx>(
                 let is_scalar = bytecode.load_dimensionality()[load_idx as usize] == 1;
                 let moved_rows = scopes.len() > 1;
                 let val = emit_load_value(
-                    &env,
+                    env,
                     ctx_ptr,
                     &current_scope(&mut scopes).rows,
                     moved_rows,
-                    load_idx as usize,
+                    &bytecode.load_resolved()[load_idx as usize],
                     source_idx as usize,
                     has_shift,
                     is_sequential,
@@ -1062,7 +821,8 @@ fn process_instructions<'ctx>(
             }
 
             Instruction::LoadShiftValue { shift_idx } => {
-                let val = emit_load_shift_value(&env, ctx_ptr, shift_idx as usize, lanes);
+                let spans = &bytecode.shift_resolved()[shift_idx as usize];
+                let val = emit_load_shift_value(env, ctx_ptr, spans, lanes);
                 stack.push(val);
             }
 
@@ -1071,9 +831,9 @@ fn process_instructions<'ctx>(
                 source_idx,
             } => {
                 let val = emit_load_static_value(
-                    &env,
+                    env,
                     ctx_ptr,
-                    load_idx as usize,
+                    &bytecode.static_load_resolved()[load_idx as usize],
                     source_idx as usize,
                     bytecode.static_load_dimensionality()[load_idx as usize] == 1,
                     lanes,
@@ -1203,12 +963,10 @@ fn process_instructions<'ctx>(
             Instruction::FlattenSelect { select_idx } => {
                 let v = pop_stack(&mut stack);
                 let result = emit_select_operation(
-                    context,
-                    None,
-                    builder,
+                    env,
                     ctx_ptr,
                     v,
-                    select_idx as usize,
+                    &bytecode.flatten_select_resolved()[select_idx as usize],
                     lanes,
                     SelectKind::Flatten,
                 );
@@ -1229,9 +987,8 @@ fn process_instructions<'ctx>(
 
             Instruction::ScalarAbs { select_idx } => {
                 let v = pop_stack(&mut stack);
-                let result = emit_scalar_abs(
-                    context, module, builder, ctx_ptr, bytecode, v, select_idx, lanes,
-                );
+                let taken = select_idx.map(|idx| &bytecode.abs_select_resolved()[idx as usize][..]);
+                let result = emit_scalar_abs(env, ctx_ptr, v, taken, lanes);
                 stack.push(result);
             }
 
@@ -1241,9 +998,8 @@ fn process_instructions<'ctx>(
                 abs_y,
             } => {
                 let v = pop_stack(&mut stack);
-                let result = emit_vector_abs(
-                    context, module, builder, ctx_ptr, v, select_idx, abs_x, abs_y, lanes,
-                );
+                let taken = select_idx.map(|idx| &bytecode.abs_select_resolved()[idx as usize][..]);
+                let result = emit_vector_abs(env, ctx_ptr, v, taken, abs_x, abs_y, lanes);
                 stack.push(result);
             }
 
@@ -1254,19 +1010,12 @@ fn process_instructions<'ctx>(
             } => {
                 let is_sequential = bytecode.cache_load_is_sequential()[load_idx as usize];
 
-                let resolved_global = embed_indices(
-                    context,
-                    module,
-                    "cache_load_resolved",
-                    &bytecode.cache_load_resolved()[load_idx as usize],
-                );
-
                 let val = emit_load_cache_value(
-                    &env,
+                    env,
                     ctx_ptr,
                     caches[cache_idx as usize],
                     is_sequential,
-                    resolved_global,
+                    &bytecode.cache_load_resolved()[load_idx as usize],
                     lanes,
                 );
                 stack.push(val);
@@ -1275,12 +1024,10 @@ fn process_instructions<'ctx>(
             Instruction::EnterRowScope { mask_idx } => {
                 let mask = &bytecode.row_masks()[mask_idx as usize];
                 let scoped = emit_enter_row_scope(
-                    &env,
-                    module,
+                    env,
                     ctx_ptr,
                     &current_scope(&mut scopes).rows,
                     mask,
-                    mask_idx as usize,
                     lanes,
                 );
                 scopes.push(RowScope::at(scoped));
@@ -1293,13 +1040,11 @@ fn process_instructions<'ctx>(
                 }
                 let value = pop_stack(&mut stack);
                 let masked = emit_row_mask(
-                    &env,
-                    module,
+                    env,
                     ctx_ptr,
                     &current_scope(&mut scopes).rows,
                     value,
                     mask,
-                    mask_idx as usize,
                     lanes,
                 );
                 stack.push(masked);
@@ -1338,7 +1083,7 @@ mod tests {
     use crate::kernel::{CompileContext, compile_with_caches};
     use crate::logical::LogicalNode;
     use crate::physical::compile_bytecode;
-    use crate::primitives::{BroadcastMode, FillMode};
+    use crate::primitives::{BroadcastMode, FillMode, Reach};
     use crate::types::{CombineDim, Dimensionality, Point, Temporal, Unshifted};
 
     const LANES: u32 = 4;
@@ -1433,6 +1178,47 @@ mod tests {
         );
     }
 
+    /// The bytes that a hash takes.
+    #[derive(Default)]
+    struct HashedBytes(Vec<u8>);
+
+    impl Hasher for HashedBytes {
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.extend_from_slice(bytes);
+        }
+
+        fn finish(&self) -> u64 {
+            unreachable!("only the bytes count")
+        }
+    }
+
+    fn hashed_bytes(entries: &[usize]) -> Vec<u8> {
+        let mut bytes = HashedBytes::default();
+        let key = LoadKey::Cache {
+            cache_idx: 0,
+            resolved: entries,
+        };
+        key.hash(&mut bytes);
+        bytes.0
+    }
+
+    #[test]
+    fn the_hash_of_a_load_takes_few_entries_of_a_long_table() {
+        let entries: Vec<usize> = (0..100_000).collect();
+        assert!(hashed_bytes(&entries).len() < 1_000);
+    }
+
+    /// A reduction over many values has a load with a short table for each of them.
+    #[test]
+    fn the_hash_tells_loads_with_short_tables_apart() {
+        for len in 1..=8 {
+            let mut entries = vec![0; len];
+            let first = hashed_bytes(&entries);
+            entries[len - 1] = 1;
+            assert_ne!(hashed_bytes(&entries), first, "{len} entries");
+        }
+    }
+
     #[test]
     fn test_jit_compiler_creation() {
         let compiler = JitCompiler::new();
@@ -1488,10 +1274,13 @@ mod tests {
             true,
         );
 
+        let cache = CacheProgram {
+            entries: vec![0],
+            bytecode: cache_bytecode,
+            reaches: vec![Reach::ROW],
+        };
         let compiler = JitCompiler::new().unwrap();
-        let kernel = compiler
-            .compile(&[cache_bytecode], &main_bytecode, 1)
-            .unwrap();
+        let kernel = compiler.compile(&[cache], &main_bytecode, 1).unwrap();
 
         let mut output = [0.0f64; 4];
         // SAFETY: the two constants do not read a source.

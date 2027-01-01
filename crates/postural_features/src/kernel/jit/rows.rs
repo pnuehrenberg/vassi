@@ -13,16 +13,17 @@
 //! feature of a mask agrees on its offset and its reach, one comparison
 //! decides the whole batch.
 
+use std::mem::offset_of;
+
 use inkwell::IntPredicate;
-use inkwell::context::Context;
-use inkwell::module::Module;
 use inkwell::values::{IntValue, PointerValue, VectorValue};
 
 use crate::physical::ResolvedRowMask;
-use crate::primitives::FillMode;
+use crate::primitives::{FillMode, Reach};
 
 use super::ctx_offsets;
 use super::loads::{LlvmEnv, lane_feature};
+use super::tables::emit_table_entry;
 use super::utils::{JitStackValue, load_ctx_field, splat_to_vector};
 
 /// The rows a subtree is computed for when nothing above it moved them: the
@@ -36,56 +37,20 @@ pub(super) fn timestamp_rows<'ctx>(
     vec![t; lanes as usize]
 }
 
-/// One mask operand as the lanes see it: a compile-time constant where every
-/// feature agrees on it, a table indexed by the feature otherwise.
-enum FeatureValue<'ctx> {
-    Same(i32),
-    Table(PointerValue<'ctx>),
-}
-
-impl<'ctx> FeatureValue<'ctx> {
-    /// `values` as a constant where they agree, and as a global constant array
-    /// otherwise. The table is part of the compiled module, and the context has no
-    /// field for it.
-    fn of(
-        context: &'ctx Context,
-        module: &Module<'ctx>,
-        name: &str,
-        values: &[i32],
-        shared: Option<i32>,
-    ) -> Self {
-        if let Some(value) = shared {
-            return FeatureValue::Same(value);
-        }
-        let i32_type = context.i32_type();
-        let entries: Vec<_> = values
-            .iter()
-            .map(|value| i32_type.const_int(*value as u64, true))
-            .collect();
-        let global = module.add_global(i32_type.array_type(entries.len() as u32), None, name);
-        global.set_initializer(&i32_type.const_array(&entries));
-        global.set_constant(true);
-        global.set_unnamed_addr(true);
-        FeatureValue::Table(global.as_pointer_value())
-    }
-
-    /// This operand for the feature `k` addresses.
-    fn read(&self, env: &LlvmEnv<'_, 'ctx>, k: IntValue<'ctx>, name: &str) -> IntValue<'ctx> {
-        let i32_type = env.context.i32_type();
-        match self {
-            FeatureValue::Same(value) => i32_type.const_int(*value as u64, true),
-            FeatureValue::Table(table) => {
-                let entry = unsafe {
-                    env.builder
-                        .build_gep(i32_type, *table, &[k], &format!("{name}_ptr"))
-                        .unwrap()
-                };
-                env.builder
-                    .build_load(i32_type, entry, name)
-                    .unwrap()
-                    .into_int_value()
-            }
-        }
+/// A number of a mask for the feature `k`: the constant that all features share, or the
+/// number at `offset` bytes in its entry of `table`.
+fn mask_number<'ctx, T>(
+    env: &LlvmEnv<'_, 'ctx>,
+    shared: Option<i32>,
+    table: &[T],
+    offset: usize,
+    k: IntValue<'ctx>,
+    name: &str,
+) -> IntValue<'ctx> {
+    let i32_type = env.context.i32_type();
+    match shared {
+        Some(value) => i32_type.const_int(value as u64, true),
+        None => emit_table_entry(env, table, offset, k, i32_type, name).into_int_value(),
     }
 }
 
@@ -102,14 +67,11 @@ struct MaskLanes<'ctx> {
 }
 
 /// Resolve a mask against the lanes of one batch.
-#[allow(clippy::too_many_arguments)]
 fn mask_lanes<'ctx>(
     env: &LlvmEnv<'_, 'ctx>,
-    module: &Module<'ctx>,
     ctx_ptr: PointerValue<'ctx>,
     rows: &[IntValue<'ctx>],
     mask: &ResolvedRowMask,
-    mask_idx: usize,
     lanes: u32,
 ) -> MaskLanes<'ctx> {
     let context = env.context;
@@ -121,39 +83,12 @@ fn mask_lanes<'ctx>(
     let uniform =
         shared_offset.is_some() && shared_reach.is_some() && rows.iter().all(|row| *row == rows[0]);
 
-    let offsets = FeatureValue::of(
-        context,
-        module,
-        &format!("row_mask_offsets_{mask_idx}"),
-        &mask.offsets,
-        shared_offset,
-    );
-    let earliest = FeatureValue::of(
-        context,
-        module,
-        &format!("row_mask_first_{mask_idx}"),
-        &mask
-            .reaches
-            .iter()
-            .map(|reach| -reach.lo)
-            .collect::<Vec<_>>(),
-        shared_reach.map(|reach| -reach.lo),
-    );
-    let span = FeatureValue::of(
-        context,
-        module,
-        &format!("row_mask_span_{mask_idx}"),
-        &mask
-            .reaches
-            .iter()
-            .map(|reach| reach.hi + 1)
-            .collect::<Vec<_>>(),
-        shared_reach.map(|reach| reach.hi + 1),
-    );
-
     let t_len = load_ctx_field(context, builder, ctx_ptr, ctx_offsets::T_LEN);
     let t_len_i32 = builder
         .build_int_truncate(t_len, i32_type, "mask_t_len")
+        .unwrap();
+    let last_row = builder
+        .build_int_sub(t_len_i32, i32_type.const_int(1, false), "mask_last_row")
         .unwrap();
     let k_base = load_ctx_field(context, builder, ctx_ptr, ctx_offsets::K_BASE);
 
@@ -175,21 +110,19 @@ fn mask_lanes<'ctx>(
         let row = builder
             .build_int_truncate(rows[lane as usize], i32_type, &format!("mask_row_{lane}"))
             .unwrap();
-        let offset = offsets.read(env, k, &format!("mask_off_{lane}"));
-        resolved.at.push(
-            builder
-                .build_int_add(row, offset, &format!("mask_at_{lane}"))
-                .unwrap(),
-        );
-        resolved
-            .first
-            .push(earliest.read(env, k, &format!("mask_first_{lane}")));
-        let after = span.read(env, k, &format!("mask_span_{lane}"));
-        resolved.last.push(
-            builder
-                .build_int_sub(t_len_i32, after, &format!("mask_last_{lane}"))
-                .unwrap(),
-        );
+        let offset = mask_number(env, shared_offset, &mask.offsets, 0, k, "mask_offset");
+        let (lo, hi) = (offset_of!(Reach, lo), offset_of!(Reach, hi));
+        let shared_lo = shared_reach.map(|reach| reach.lo);
+        let lo = mask_number(env, shared_lo, &mask.reaches, lo, k, "mask_lo");
+        let shared_hi = shared_reach.map(|reach| reach.hi);
+        let hi = mask_number(env, shared_hi, &mask.reaches, hi, k, "mask_hi");
+
+        let at = builder.build_int_add(row, offset, &format!("mask_at_{lane}"));
+        resolved.at.push(at.unwrap());
+        let first = builder.build_int_neg(lo, &format!("mask_first_{lane}"));
+        resolved.first.push(first.unwrap());
+        let last = builder.build_int_sub(last_row, hi, &format!("mask_last_{lane}"));
+        resolved.last.push(last.unwrap());
     }
     resolved
 }
@@ -200,19 +133,16 @@ fn mask_lanes<'ctx>(
 /// A time axis shorter than a lane's reach leaves that range empty and the
 /// clamp falls outside the axis. The loads below clamp again, and the mask
 /// closing the scope writes NaN over that lane.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_enter_row_scope<'ctx>(
     env: &LlvmEnv<'_, 'ctx>,
-    module: &Module<'ctx>,
     ctx_ptr: PointerValue<'ctx>,
     rows: &[IntValue<'ctx>],
     mask: &ResolvedRowMask,
-    mask_idx: usize,
     lanes: u32,
 ) -> Vec<IntValue<'ctx>> {
     let builder = env.builder;
     let i64_type = env.context.i64_type();
-    let resolved = mask_lanes(env, module, ctx_ptr, rows, mask, mask_idx, lanes);
+    let resolved = mask_lanes(env, ctx_ptr, rows, mask, lanes);
 
     (0..lanes as usize)
         .map(|lane| {
@@ -243,15 +173,12 @@ pub(super) fn emit_enter_row_scope<'ctx>(
 /// Under an edge fill the subtree was computed at a valid row already. The
 /// rows left to replace are those of a lane whose reach the time axis is too
 /// short to contain.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_row_mask<'ctx>(
     env: &LlvmEnv<'_, 'ctx>,
-    module: &Module<'ctx>,
     ctx_ptr: PointerValue<'ctx>,
     rows: &[IntValue<'ctx>],
     value: JitStackValue<'ctx>,
     mask: &ResolvedRowMask,
-    mask_idx: usize,
     lanes: u32,
 ) -> JitStackValue<'ctx> {
     let context = env.context;
@@ -263,7 +190,7 @@ pub(super) fn emit_row_mask<'ctx>(
         _ => f64_type.const_float(f64::NAN),
     };
     let fill = splat_to_vector(context, builder, fill, lanes);
-    let resolved = mask_lanes(env, module, ctx_ptr, rows, mask, mask_idx, lanes);
+    let resolved = mask_lanes(env, ctx_ptr, rows, mask, lanes);
     let edge = mask.is_edge_fill();
 
     let valid: Vec<IntValue<'ctx>> = (0..lanes as usize)

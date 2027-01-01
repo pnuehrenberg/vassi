@@ -3,17 +3,18 @@
 use ndarray::{Array2, Array3, ArrayView, Axis, CowArray, Dimension, Ix2, Ix3};
 use rayon::prelude::*;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::input::InputData;
 use crate::logical::LogicalNode;
 use crate::logical::names;
 use crate::physical::{
-    ByteCode, Instruction, OpNode, SlotKind, SlotOverflow, SourceRequirement, compile_bytecode,
-    compile_program,
+    ByteCode, CacheProgram, Instruction, OpNode, Program, SlotKind, SlotOverflow,
+    SourceRequirement, emit_program, finalize_bytecode, finalize_cache,
 };
 
-use super::compiler::CompiledExpression;
+use super::compiler::{CompiledExpression, CompiledNode};
 
 use super::jit::{JitCompiler, JitContext, JitError, JitKernel, SourceStrides};
 
@@ -201,18 +202,85 @@ fn derive_names_from_ast(
 }
 
 // ============================================================================
-// Checks of the bytecode
+// Programs
 // ============================================================================
+
+/// Compile the caches of an expression, each for the entries that a later program reads, and
+/// the main program.
+///
+/// # Errors
+/// See [`BytecodeError`](crate::physical::BytecodeError) and [`collect_reads`].
+fn compile_programs(
+    compiled: &CompiledExpression,
+    source_idx_map: &HashMap<String, u32>,
+    static_source_idx_map: &HashMap<String, u32>,
+) -> Result<(Vec<CacheProgram>, ByteCode), JitError> {
+    let emit = |node: &CompiledNode, features| {
+        emit_program(
+            &node.op_node,
+            features,
+            source_idx_map.clone(),
+            static_source_idx_map.clone(),
+        )
+    };
+    let cache_kernels = compiled.cache_kernels.iter();
+    let nodes: Vec<&CompiledNode> = cache_kernels.map(|cache| &cache.compiled).collect();
+
+    // From the main program to the first cache: the entries of each cache that something
+    // reads.
+    let mut read = vec![Vec::new(); nodes.len()];
+    let main = emit(&compiled.main, (0..compiled.main.cardinality).collect())?;
+    collect_reads(&main, &nodes, &mut read)?;
+    let mut programs = Vec::with_capacity(nodes.len());
+    while let Some(mut entries) = read.pop() {
+        entries.sort_unstable();
+        entries.dedup();
+        let program = emit(nodes[read.len()], entries)?;
+        collect_reads(&program, &nodes, &mut read)?;
+        programs.push(program);
+    }
+
+    // From the first cache to the main program: the tables. A row mask needs the reaches of
+    // the caches that it reads.
+    let mut caches = Vec::with_capacity(nodes.len());
+    while let Some(program) = programs.pop() {
+        caches.push(finalize_cache(program, &caches)?);
+    }
+    let main = finalize_bytecode(main, &caches)?;
+    Ok((caches, main))
+}
+
+/// Add the entries that `program` reads to `read`, the lists of the caches before it.
+///
+/// # Errors
+/// [`JitError::Codegen`] for a load that does not fit its cache, one of the `nodes`. Only
+/// nodes that the builder did not make have one.
+fn collect_reads(
+    program: &Program,
+    nodes: &[&CompiledNode],
+    read: &mut [Vec<usize>],
+) -> Result<(), JitError> {
+    for (cache, is_scalar, entries) in program.cache_loads() {
+        if cache >= read.len() || nodes[cache].op_node.is_scalar_output() != is_scalar {
+            return Err(JitError::Codegen(format!(
+                "the cache {cache} is computed after its reader or has another number of \
+                 values per feature"
+            )));
+        }
+        check_entries(entries.iter().copied(), "cache", nodes[cache].cardinality)?;
+    }
+    for (cache, entry) in program.cache_reads() {
+        read[cache].push(entry);
+    }
+    Ok(())
+}
 
 /// Refuse programs that the compiled code would run outside of its arrays.
 ///
 /// The expressions of the builder pass. A caller can also make a kernel from other nodes,
-/// or with another width.
-///
-/// `cache_features` is the number of features of each cache.
+/// or with another width. [`collect_reads`] checks the loads of the caches.
 fn check_programs(
-    caches: &[ByteCode],
-    cache_features: &[usize],
+    caches: &[CacheProgram],
     main: &ByteCode,
     dimensionality: usize,
 ) -> Result<(), JitError> {
@@ -226,7 +294,7 @@ fn check_programs(
             "{dimensionality} values per feature are requested, and the expression has {width}"
         ));
     }
-    for (i, program) in caches.iter().chain([main]).enumerate() {
+    for program in caches.iter().map(|cache| &cache.bytecode).chain([main]) {
         // The programs share the arrays of the sources, which follow the names of `main`.
         if !main.source_names().starts_with(program.source_names())
             || !main
@@ -257,26 +325,6 @@ fn check_programs(
                     "source",
                     points_of(program.static_source_requirements()[source_idx as usize]),
                 )?,
-                Instruction::LoadCacheValue {
-                    load_idx,
-                    cache_idx,
-                    is_scalar,
-                } => {
-                    let cache = cache_idx as usize;
-                    if cache >= i || caches[cache].is_scalar_output() != is_scalar {
-                        return refuse(format!(
-                            "the cache {cache} is computed after its reader or has another \
-                             number of values per feature"
-                        ));
-                    }
-                    check_entries(
-                        program.cache_load_resolved()[load_idx as usize]
-                            .iter()
-                            .copied(),
-                        "cache",
-                        cache_features[cache],
-                    )?;
-                }
                 _ => {}
             }
         }
@@ -327,73 +375,41 @@ impl std::fmt::Debug for BaseKernel {
 impl BaseKernel {
     /// Compile a tree of `OpNode`s to bytecode and then to native code.
     pub fn new(root: OpNode, num_features: usize, dimensionality: usize) -> Result<Self, JitError> {
-        let bytecode = compile_bytecode(&root, num_features)?;
-        Self::from_bytecode(&[], &[], bytecode, num_features, dimensionality)
-    }
-
-    /// Compile the main program `bytecode` after the programs of the caches it reads.
-    fn from_bytecode(
-        caches: &[ByteCode],
-        cache_features: &[usize],
-        bytecode: ByteCode,
-        num_features: usize,
-        dimensionality: usize,
-    ) -> Result<Self, JitError> {
-        check_programs(caches, cache_features, &bytecode, dimensionality)?;
-        let jit_kernel = JitCompiler::new()?.compile(caches, &bytecode, num_features)?;
-        Ok(Self {
-            jit_kernel,
-            bytecode,
-            num_features,
-            dimensionality,
-        })
+        let compiled = CompiledExpression {
+            cache_kernels: vec![],
+            main: CompiledNode {
+                op_node: root,
+                cardinality: num_features,
+                dimensionality,
+            },
+        };
+        Self::with_caches(compiled, HashMap::new(), HashMap::new())
     }
 
     /// Compile the caches and the main expression of `compiled` into one native
     /// function.
     fn with_caches(
         compiled: CompiledExpression,
-        source_idx_map: std::collections::HashMap<String, u32>,
-        static_source_idx_map: std::collections::HashMap<String, u32>,
+        source_idx_map: HashMap<String, u32>,
+        static_source_idx_map: HashMap<String, u32>,
     ) -> Result<Self, JitError> {
-        let mut cache_bytecodes = Vec::new();
-        let mut cache_reaches = Vec::new();
-        for cache_def in &compiled.cache_kernels {
-            let bytecode = compile_program(
-                &cache_def.compiled.op_node,
-                cache_def.compiled.cardinality,
-                source_idx_map.clone(),
-                static_source_idx_map.clone(),
-                &cache_reaches,
-            )?;
-            cache_reaches.push(bytecode.reaches(cache_def.compiled.cardinality, &cache_reaches));
-            cache_bytecodes.push(bytecode);
-        }
-
-        let mut main_bytecode = compile_program(
-            &compiled.main.op_node,
-            compiled.main.cardinality,
-            source_idx_map,
-            static_source_idx_map,
-            &cache_reaches,
-        )?;
+        let (caches, mut bytecode) =
+            compile_programs(&compiled, &source_idx_map, &static_source_idx_map)?;
         // Only the main bytecode is kept. It takes over what the caches read, and
         // `validate_sources` checks a source that is read inside a cache alone.
-        for cache_bytecode in &cache_bytecodes {
-            main_bytecode.absorb_source_requirements(cache_bytecode)?;
+        for cache in &caches {
+            bytecode.absorb_source_requirements(&cache.bytecode)?;
         }
-        let cache_features: Vec<usize> = compiled
-            .cache_kernels
-            .iter()
-            .map(|cache_def| cache_def.compiled.cardinality)
-            .collect();
-        Self::from_bytecode(
-            &cache_bytecodes,
-            &cache_features,
-            main_bytecode,
-            compiled.main.cardinality,
-            compiled.main.dimensionality,
-        )
+        let num_features = compiled.main.cardinality;
+        let dimensionality = compiled.main.dimensionality;
+        check_programs(&caches, &bytecode, dimensionality)?;
+        let jit_kernel = JitCompiler::new()?.compile(&caches, &bytecode, num_features)?;
+        Ok(Self {
+            jit_kernel,
+            bytecode,
+            num_features,
+            dimensionality,
+        })
     }
 
     /// Refuse a kernel that reads a temporal source. The names of the main program
@@ -1091,10 +1107,12 @@ impl StaticKernel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::builder::StaticPoint;
+    use crate::builder::{ExprBuilder, StaticPoint, concatenate};
+    use crate::kernel::{CompileContext, compile_with_caches};
     use crate::logical::ReduceOp;
     use crate::physical::IndexMapper;
     use crate::primitives::{FillMode, OpType};
+    use crate::types::Scalar;
     use approx::assert_relative_eq;
     use ndarray::ShapeBuilder;
     use ndarray::array;
@@ -1371,6 +1389,32 @@ mod tests {
                 panic!("Expected MissingSource, got {other:?}")
             }
         }
+    }
+
+    /// The first feature reads the cache "doubled", and the other two read "cached". The entry
+    /// 50 is the operand of a feature that is not selected.
+    #[test]
+    fn the_tables_of_a_cache_have_the_entries_that_something_reads() {
+        let cached = ExprBuilder::<Scalar>::new("x", 100).add(1.0).unwrap();
+        let cached = cached.cache("cached");
+        let doubled = cached.multiply(2.0).unwrap().cache("doubled");
+        let (first, next) = (doubled.select(&[7]), cached.select(&[90, 3]));
+        let joined = concatenate([first, next, cached.select(&[50])].map(Result::unwrap));
+        let graph = joined.select(&[0, 1, 2]).unwrap().n();
+
+        let lowered = compile_with_caches(&graph, &CompileContext::from_ast(&graph)).unwrap();
+        let sources = HashMap::from([("x".to_string(), 0)]);
+        let (caches, main) = compile_programs(&lowered, &sources, &HashMap::new()).unwrap();
+
+        let [cached, doubled] = &caches[..] else {
+            panic!("{} caches", caches.len());
+        };
+        assert_eq!(cached.entries, [3, 7, 90]);
+        assert_eq!(cached.bytecode.load_resolved(), [[(3, 0), (7, 0), (90, 0)]]);
+        assert_eq!(doubled.entries, [7]);
+        assert_eq!(doubled.bytecode.cache_load_resolved(), [[7]]);
+        let all = [[7, 7, 7], [90, 90, 3], [50, 50, 50]];
+        assert_eq!(main.cache_load_resolved(), all);
     }
 
     #[test]

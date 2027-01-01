@@ -122,6 +122,13 @@ fn a_cache_that_does_not_fit_its_readers_is_refused() {
         "computed after its reader",
     );
 
+    let main = compiled.main.clone();
+    assert_refused(
+        "a cache that the kernel does not get",
+        Kernel::new(main.op_node, main.cardinality, 1, vec![], vec![]),
+        "computed after its reader",
+    );
+
     let mut short = compiled.clone();
     short.cache_kernels[0].compiled.cardinality = POINTS - 1;
     assert_refused(

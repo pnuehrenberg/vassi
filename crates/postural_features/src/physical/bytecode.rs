@@ -421,11 +421,10 @@ impl ByteCode {
         format!("{:?} {fills:?}", self.instructions)
     }
 
-    /// The reaches of the features of this program. `caches` has those of the caches that it
-    /// reads.
+    /// The reaches of the features of this program, which reads `caches`.
     ///
     /// It runs the program with the offsets that a value depends on in place of the value.
-    pub(crate) fn reaches(&self, num_features: usize, caches: &[FeatureReaches]) -> FeatureReaches {
+    fn reaches(&self, num_features: usize, caches: &[CacheProgram]) -> FeatureReaches {
         let mut stack: Vec<FeatureReaches> = Vec::new();
         for instruction in &self.instructions {
             let mut operands = stack.split_off(stack.len() - num_operands(instruction));
@@ -444,11 +443,11 @@ impl ByteCode {
                     },
                     ..,
                 ) => {
-                    let reach_of = |entry: &usize| caches.get(cache_idx as usize)?.get(*entry);
-                    let entries = &self.cache_load_resolved[load_idx as usize];
-                    // `check_programs` refuses the load of a missing entry.
-                    let reaches = entries.iter().map(|k| *reach_of(k).unwrap_or(&Reach::ROW));
-                    reaches.collect()
+                    let cache = &caches[cache_idx as usize];
+                    let entries = self.cache_load_resolved[load_idx as usize].iter();
+                    // A concatenate select discards an entry that the cache does not have.
+                    let reaches = entries.map(|entry| cache.reach_of(*entry));
+                    reaches.map(|reach| reach.unwrap_or(Reach::ROW)).collect()
                 }
                 // A mask gives a value to every row, and the reads below it do not count.
                 (Instruction::RowMask { mask_idx }, ..) => {
@@ -474,27 +473,10 @@ impl ByteCode {
         stack.pop().expect("a program has a result")
     }
 
-    /// The cache and the entries that each cache load of a section reads.
-    pub(crate) fn cache_reads(&self) -> impl Iterator<Item = (usize, &[usize])> {
-        self.instructions.iter().filter_map(|instruction| {
-            let Instruction::LoadCacheValue {
-                load_idx,
-                cache_idx,
-                ..
-            } = *instruction
-            else {
-                return None;
-            };
-            let entries = &self.cache_load_resolved[load_idx as usize];
-            Some((cache_idx as usize, &entries[..]))
-        })
-    }
-
-    /// Replace each entry that a section reads by its place among the `computed` entries of
-    /// the cache, which are in ascending order.
+    /// Replace each entry that a section reads by its place in the buffer of the cache.
     ///
     /// The cache loads of a section do not share table entries, and each is replaced once.
-    pub(crate) fn number_cache_entries(&mut self, computed: &[Vec<usize>]) {
+    pub(crate) fn number_cache_entries(&mut self, caches: &[CacheProgram]) {
         for instruction in &self.instructions {
             let Instruction::LoadCacheValue {
                 load_idx,
@@ -506,8 +488,8 @@ impl ByteCode {
             };
             let entries = &mut self.cache_load_resolved[load_idx as usize];
             for entry in entries.iter_mut() {
-                *entry = computed[cache_idx as usize]
-                    .binary_search(entry)
+                *entry = caches[cache_idx as usize]
+                    .place_of(*entry)
                     .expect("a cache computes each entry that is read");
             }
             self.cache_load_is_sequential[load_idx as usize] =
@@ -523,17 +505,14 @@ impl ByteCode {
         position: usize,
         table: impl Fn(usize) -> &'a [T],
     ) -> Vec<T> {
-        stretches
-            .iter()
-            .flat_map(|stretch| {
-                let instruction = self.instructions[stretch.instructions[position]];
-                let entry = instruction
-                    .table_index()
-                    .expect("the instruction reads a table");
-                let values = table(entry as usize);
-                stretch.features.iter().map(|&k| values[k])
-            })
-            .collect()
+        let columns = stretches.iter().map(|stretch| {
+            let instruction = self.instructions[stretch.instructions[position]];
+            let entry = instruction
+                .table_index()
+                .expect("the instruction reads a table");
+            &table(entry as usize)[stretch.features.clone()]
+        });
+        columns.collect::<Vec<_>>().concat()
     }
 
     /// Values per point of each temporal load.
@@ -1437,50 +1416,6 @@ fn apply_k_context(k: usize, context: &[KTransform]) -> usize {
     apply_k_context_with_offset(k, context).0
 }
 
-/// The offsets a read of a mask uses for the output feature `k`, or `None` where the
-/// read does not reach `k`.
-///
-/// A load and an inner mask read one row. A cache read has the reach of its entry in
-/// `caches`, which is computed at the offset of the read. A program that is compiled without
-/// its caches has the offsets of the cached expression, moved by the offset of the read.
-fn read_reach(
-    ctx: &CompileCtx,
-    load_resolved: &[Vec<(usize, i32)>],
-    cache_load_resolved: &[Vec<usize>],
-    mask_offsets: &[Vec<i32>],
-    caches: &[FeatureReaches],
-    read: MaskRead,
-    k: usize,
-) -> Option<Reach> {
-    let (context, reach, offset) = match read {
-        MaskRead::Load(idx) => (
-            &ctx.load_k_contexts[idx],
-            Reach::ROW,
-            load_resolved[idx][k].1,
-        ),
-        MaskRead::Cache(idx) => {
-            let context = &ctx.cache_load_k_contexts[idx];
-            let load = &ctx.cache_loads[idx];
-            let entry = cache_load_resolved[idx][k];
-            let entries = caches.get(load.cache_idx);
-            if let Some(reach) = entries.and_then(|entries| entries.get(entry)) {
-                return feeds(k, context).then_some(*reach);
-            }
-            (
-                context,
-                load.body_reach,
-                apply_k_context_with_offset(k, context).1,
-            )
-        }
-        MaskRead::Mask(idx) => (
-            &ctx.row_mask_k_contexts[idx],
-            Reach::ROW,
-            mask_offsets[idx][k],
-        ),
-    };
-    feeds(k, context).then(|| reach.shifted_by(&[offset]))
-}
-
 /// Whether the output feature `k` depends on a read under `context`. It depends on one
 /// side of a concatenation.
 fn feeds(k: usize, context: &[KTransform]) -> bool {
@@ -1595,33 +1530,41 @@ pub fn compile_bytecode_with_sources(
     source_idx_map: std::collections::HashMap<String, u32>,
     static_source_idx_map: std::collections::HashMap<String, u32>,
 ) -> Result<ByteCode, BytecodeError> {
-    compile_program(
-        root,
-        num_features,
-        source_idx_map,
-        static_source_idx_map,
-        &[],
-    )
+    let features = (0..num_features).collect();
+    let program = emit_program(root, features, source_idx_map, static_source_idx_map)?;
+    finalize_bytecode(program, &[])
 }
 
-/// Compile a program of a kernel, as [`compile_bytecode_with_sources`] does. `caches` has the
-/// reaches of the caches that are computed before it.
-///
-/// # Errors
-/// See [`BytecodeError`].
-pub(crate) fn compile_program(
-    root: &OpNode,
-    num_features: usize,
-    source_idx_map: std::collections::HashMap<String, u32>,
-    static_source_idx_map: std::collections::HashMap<String, u32>,
-    caches: &[FeatureReaches],
-) -> Result<ByteCode, BytecodeError> {
-    let mut ctx = CompileCtx::with_sources(source_idx_map, static_source_idx_map);
-    let mut k_context = Vec::new();
+/// A program of a kernel whose instructions are emitted. Its tables need the programs of the
+/// caches that it reads.
+pub(crate) struct Program {
+    ctx: CompileCtx,
+    is_scalar_output: bool,
+    /// The features to compute, in ascending order. The tables have an entry for each.
+    features: Vec<usize>,
+    /// Entry of the cache buffer, for each cache load
+    cache_load_resolved: Vec<Vec<usize>>,
+}
 
-    root.emit_bytecode(&mut ctx, &mut k_context);
+/// The program of a cache, for the entries that a later program reads.
+pub(crate) struct CacheProgram {
+    /// The entries, in ascending order. Each has a place in the buffer.
+    pub(crate) entries: Vec<usize>,
+    /// It computes the entry `entries[k]` as the feature `k`.
+    pub(crate) bytecode: ByteCode,
+    /// The reach of each of the entries.
+    pub(crate) reaches: FeatureReaches,
+}
 
-    finalize_bytecode(ctx, root, num_features, caches)
+impl CacheProgram {
+    /// The place of an entry in the buffer. An entry that nothing reads has none.
+    fn place_of(&self, entry: usize) -> Option<usize> {
+        self.entries.binary_search(&entry).ok()
+    }
+
+    fn reach_of(&self, entry: usize) -> Option<Reach> {
+        self.place_of(entry).map(|place| self.reaches[place])
+    }
 }
 
 /// The error of a load that reads a missing feature.
@@ -1672,39 +1615,113 @@ fn constant_shift(reads: &[(usize, i32)]) -> Option<i32> {
         .then_some(first)
 }
 
-/// Resolve the tables of the emitted instructions.
-fn finalize_bytecode(
-    ctx: CompileCtx,
+impl Program {
+    /// The cache loads: the cache, whether it contains scalars, and the entry of each feature.
+    pub(crate) fn cache_loads(&self) -> impl Iterator<Item = (usize, bool, &[usize])> {
+        self.ctx.instructions.iter().filter_map(|instruction| {
+            let Instruction::LoadCacheValue {
+                load_idx,
+                cache_idx,
+                is_scalar,
+            } = *instruction
+            else {
+                return None;
+            };
+            let entries = &self.cache_load_resolved[load_idx as usize];
+            Some((cache_idx as usize, is_scalar, &entries[..]))
+        })
+    }
+
+    /// The caches and the entries that the features depend on. A feature depends on one
+    /// operand of a concatenation, and the loads of the other one do not count.
+    pub(crate) fn cache_reads(&self) -> impl Iterator<Item = (usize, usize)> {
+        let loads = self.ctx.cache_loads.iter();
+        let contexts = self.ctx.cache_load_k_contexts.iter();
+        let loads = loads.zip(contexts).zip(&self.cache_load_resolved);
+        loads.flat_map(|((load, context), entries)| {
+            let reads = self.features.iter().zip(entries);
+            let reads = reads.filter(|(k, _)| feeds(**k, context));
+            reads.map(|(_, entry)| (load.cache_idx, *entry))
+        })
+    }
+}
+
+/// Emit the instructions of a tree, for these `features`. The source indices are as in
+/// [`compile_bytecode_with_sources`].
+///
+/// # Errors
+/// See [`BytecodeError`].
+pub(crate) fn emit_program(
     root: &OpNode,
-    num_features: usize,
-    caches: &[FeatureReaches],
-) -> Result<ByteCode, BytecodeError> {
+    features: Vec<usize>,
+    source_idx_map: std::collections::HashMap<String, u32>,
+    static_source_idx_map: std::collections::HashMap<String, u32>,
+) -> Result<Program, BytecodeError> {
+    let mut ctx = CompileCtx::with_sources(source_idx_map, static_source_idx_map);
+    root.emit_bytecode(&mut ctx, &mut Vec::new());
     // The indices are wrong after an overflow.
     if let Some(overflow) = ctx.overflow() {
         return Err(overflow.into());
     }
+    let cache_load_resolved = resolve_cache_loads(&ctx, &features)?;
+    Ok(Program {
+        ctx,
+        is_scalar_output: root.is_scalar_output(),
+        features,
+        cache_load_resolved,
+    })
+}
+
+/// Resolve the tables of a cache. `caches` are those before it.
+///
+/// # Errors
+/// See [`BytecodeError`].
+pub(crate) fn finalize_cache(
+    program: Program,
+    caches: &[CacheProgram],
+) -> Result<CacheProgram, BytecodeError> {
+    let entries = program.features.clone();
+    let bytecode = finalize_bytecode(program, caches)?;
+    Ok(CacheProgram {
+        reaches: bytecode.reaches(entries.len(), caches),
+        entries,
+        bytecode,
+    })
+}
+
+/// Resolve the tables.
+///
+/// # Errors
+/// See [`BytecodeError`].
+pub(crate) fn finalize_bytecode(
+    program: Program,
+    caches: &[CacheProgram],
+) -> Result<ByteCode, BytecodeError> {
+    let Program { ctx, features, .. } = &program;
 
     // A mapper stays within both tables. The check turns a lowering that breaks
     // this into an error.
-    let load_resolved: Vec<Vec<(usize, i32)>> =
-        ctx.loads
-            .iter()
-            .zip(ctx.load_k_contexts.iter())
-            .enumerate()
-            .map(|(load_idx, (load_info, k_ctx))| {
-                (0..num_features)
-                    .map(|k| {
-                        let (local_k, axis_offset) = apply_k_context_with_offset(k, k_ctx);
-                        let (src_k, shift_k) = load_info.mapper.resolve(local_k);
-                        let n_idx = *load_info.source_indices.get(src_k).ok_or_else(|| {
-                            shift_arity_mismatch(&ctx, load_idx, load_info, src_k)
-                        })?;
-                        let shift = load_info.shifts[shift_k] + axis_offset;
-                        Ok((n_idx, shift))
-                    })
-                    .collect::<Result<Vec<_>, ShiftArityMismatch>>()
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+    let load_resolved: Vec<Vec<(usize, i32)>> = ctx
+        .loads
+        .iter()
+        .zip(ctx.load_k_contexts.iter())
+        .enumerate()
+        .map(|(load_idx, (load_info, k_ctx))| {
+            features
+                .iter()
+                .map(|&k| {
+                    let (local_k, axis_offset) = apply_k_context_with_offset(k, k_ctx);
+                    let (src_k, shift_k) = load_info.mapper.resolve(local_k);
+                    let n_idx = *load_info
+                        .source_indices
+                        .get(src_k)
+                        .ok_or_else(|| shift_arity_mismatch(ctx, load_idx, load_info, src_k))?;
+                    let shift = load_info.shifts[shift_k] + axis_offset;
+                    Ok((n_idx, shift))
+                })
+                .collect::<Result<Vec<_>, ShiftArityMismatch>>()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
 
     // No shift widens a static load, and its mapper stays within
     // `source_indices`. The same is true of a cache load.
@@ -1713,8 +1730,9 @@ fn finalize_bytecode(
         .iter()
         .zip(ctx.static_load_k_contexts.iter())
         .map(|(load_info, k_ctx)| {
-            (0..num_features)
-                .map(|k| {
+            features
+                .iter()
+                .map(|&k| {
                     let local_k = apply_k_context(k, k_ctx);
                     let (src_k, _) = load_info.mapper.resolve(local_k);
                     load_info.source_indices[src_k]
@@ -1723,94 +1741,11 @@ fn finalize_bytecode(
         })
         .collect();
 
-    // A cache buffer contains a single timestamp, with an entry for each offset the
-    // cache is read at. The slot map has the place of an offset, and the read is at
-    // `addend + feature * stride`.
-    let cache_load_resolved: Vec<Vec<usize>> = ctx
-        .cache_loads
-        .iter()
-        .zip(ctx.cache_load_k_contexts.iter())
-        .map(|(load_info, k_ctx)| {
-            (0..num_features)
-                .map(|k| {
-                    let (local_k, axis_offset) = apply_k_context_with_offset(k, k_ctx);
-                    let (src_k, _) = load_info.mapper.resolve(local_k);
-                    let feature = load_info.source_indices[src_k];
-                    if load_info.slot_map.is_empty() {
-                        return Ok(feature);
-                    }
-                    let slot = load_info
-                        .slot_map
-                        .iter()
-                        .find(|slot| slot.offset == axis_offset)
-                        .ok_or_else(|| UnmaterializedCacheOffset {
-                            cache_idx: load_info.cache_idx,
-                            offset: axis_offset,
-                            materialized: load_info
-                                .slot_map
-                                .iter()
-                                .map(|slot| slot.offset)
-                                .collect(),
-                        })?;
-                    Ok(slot.addend + feature * slot.stride)
-                })
-                .collect::<Result<Vec<_>, UnmaterializedCacheOffset>>()
-        })
-        .collect::<Result<_, _>>()?;
-
-    let cache_load_is_sequential: Vec<bool> = cache_load_resolved
+    let row_masks = resolve_row_masks(&program, &load_resolved, caches);
+    let cache_load_is_sequential: Vec<bool> = program
+        .cache_load_resolved
         .iter()
         .map(|entries| is_sequential(entries.iter().copied()))
-        .collect();
-
-    // The offset between a mask and the fill around it.
-    let mask_offsets: Vec<Vec<i32>> = ctx
-        .row_mask_k_contexts
-        .iter()
-        .map(|k_ctx| {
-            (0..num_features)
-                .map(|k| apply_k_context_with_offset(k, k_ctx).1)
-                .collect()
-        })
-        .collect();
-    let row_masks: Vec<ResolvedRowMask> = ctx
-        .row_masks
-        .iter()
-        .enumerate()
-        .map(|(mask_idx, mask_info)| {
-            // The reads below an edge fill count from the row it picks, those
-            // below another mask from the row of the enclosing fill.
-            let own = |k: usize| match mask_info.fill {
-                Some(FillMode::Edge) => 0,
-                _ => mask_offsets[mask_idx][k],
-            };
-            let reaches = (0..num_features)
-                .map(|k| {
-                    ctx.row_mask_reads[mask_idx]
-                        .iter()
-                        .filter_map(|read| {
-                            read_reach(
-                                &ctx,
-                                &load_resolved,
-                                &cache_load_resolved,
-                                &mask_offsets,
-                                caches,
-                                *read,
-                                k,
-                            )
-                        })
-                        .fold(Reach::ROW, |reach, read| {
-                            reach.union(read.shifted_by(&[-own(k)]))
-                        })
-                        .spanning_the_row()
-                })
-                .collect();
-            ResolvedRowMask {
-                fill: mask_info.fill,
-                offsets: mask_offsets[mask_idx].clone(),
-                reaches,
-            }
-        })
         .collect();
 
     let shift_resolved: Vec<Vec<f64>> = ctx
@@ -1818,8 +1753,9 @@ fn finalize_bytecode(
         .iter()
         .zip(ctx.shift_k_contexts.iter())
         .map(|(shift_info, k_ctx)| {
-            (0..num_features)
-                .map(|k| {
+            features
+                .iter()
+                .map(|&k| {
                     let local_k = apply_k_context(k, k_ctx);
                     let (_, shift_k) = shift_info.mapper.resolve(local_k);
                     shift_info.shifts[shift_k].abs() as f64
@@ -1833,8 +1769,9 @@ fn finalize_bytecode(
         .iter()
         .zip(ctx.concat_select_k_contexts.iter())
         .map(|(select_info, k_ctx)| {
-            (0..num_features)
-                .map(|k| {
+            features
+                .iter()
+                .map(|&k| {
                     let transformed_k = apply_k_context(k, k_ctx);
                     transformed_k < select_info.left_cardinality
                 })
@@ -1847,8 +1784,9 @@ fn finalize_bytecode(
         .iter()
         .zip(ctx.flatten_select_k_contexts.iter())
         .map(|(_, k_ctx)| {
-            (0..num_features)
-                .map(|k| {
+            features
+                .iter()
+                .map(|&k| {
                     let transformed_k = apply_k_context(k, k_ctx);
                     transformed_k.is_multiple_of(2)
                 })
@@ -1861,8 +1799,9 @@ fn finalize_bytecode(
         .iter()
         .zip(ctx.abs_select_k_contexts.iter())
         .map(|(abs_info, k_ctx)| {
-            (0..num_features)
-                .map(|k| {
+            features
+                .iter()
+                .map(|&k| {
                     let transformed_k = apply_k_context(k, k_ctx);
                     abs_info.mask.get(transformed_k).copied().unwrap_or(false)
                 })
@@ -1892,19 +1831,17 @@ fn finalize_bytecode(
         fold_source_requirements(&ctx.static_loads, &ctx.static_source_names)?;
     refuse_temporal_and_static(&ctx.source_names, &ctx.static_source_names)?;
 
-    let scalar_output = root.is_scalar_output();
-
     Ok(ByteCode::new(
-        ctx.instructions,
-        ctx.source_names,
-        ctx.static_source_names,
+        program.ctx.instructions,
+        program.ctx.source_names,
+        program.ctx.static_source_names,
         load_resolved,
         static_load_resolved,
         shift_resolved,
         concat_select_resolved,
         flatten_select_resolved,
         abs_select_resolved,
-        cache_load_resolved,
+        program.cache_load_resolved,
         cache_load_is_sequential,
         row_masks,
         load_has_shift,
@@ -1914,8 +1851,121 @@ fn finalize_bytecode(
         static_load_dimensionality,
         source_requirements,
         static_source_requirements,
-        scalar_output,
+        program.is_scalar_output,
     ))
+}
+
+/// The row masks, with the reach of each feature. `load_resolved` has the temporal loads.
+fn resolve_row_masks(
+    program: &Program,
+    load_resolved: &[Vec<(usize, i32)>],
+    caches: &[CacheProgram],
+) -> Vec<ResolvedRowMask> {
+    let Program { ctx, features, .. } = program;
+    // The offset between a mask and the fill around it.
+    let mask_offsets: Vec<Vec<i32>> = ctx
+        .row_mask_k_contexts
+        .iter()
+        .map(|k_ctx| {
+            features
+                .iter()
+                .map(|&k| apply_k_context_with_offset(k, k_ctx).1)
+                .collect()
+        })
+        .collect();
+    // The offsets that a read uses for the feature `k`, or `None` where the feature does not
+    // depend on the read. The entry of `k` in each table is at `column`.
+    let read_reach = |read: MaskRead, column: usize, k: usize| {
+        let context = match read {
+            MaskRead::Load(idx) => &ctx.load_k_contexts[idx],
+            MaskRead::Cache(idx) => &ctx.cache_load_k_contexts[idx],
+            MaskRead::Mask(idx) => &ctx.row_mask_k_contexts[idx],
+        };
+        feeds(k, context).then(|| match read {
+            MaskRead::Load(idx) => Reach::ROW.shifted_by(&[load_resolved[idx][column].1]),
+            MaskRead::Mask(idx) => Reach::ROW.shifted_by(&[mask_offsets[idx][column]]),
+            MaskRead::Cache(idx) => {
+                let load = &ctx.cache_loads[idx];
+                match caches.get(load.cache_idx) {
+                    Some(cache) => cache
+                        .reach_of(program.cache_load_resolved[idx][column])
+                        .expect("a cache computes each entry that is read"),
+                    // A program that is compiled without its caches.
+                    None => {
+                        let (_, offset) = apply_k_context_with_offset(k, context);
+                        load.body_reach.shifted_by(&[offset])
+                    }
+                }
+            }
+        })
+    };
+    let masks = ctx.row_masks.iter().zip(&ctx.row_mask_reads);
+    masks
+        .zip(&mask_offsets)
+        .map(|((mask, reads), offsets)| {
+            let reaches = features.iter().enumerate().map(|(column, &k)| {
+                // The reads below an edge fill count from the row it picks, those below
+                // another mask from the row of the enclosing fill.
+                let own = match mask.fill {
+                    Some(FillMode::Edge) => 0,
+                    _ => offsets[column],
+                };
+                reads
+                    .iter()
+                    .filter_map(|read| read_reach(*read, column, k))
+                    .fold(Reach::ROW, |reach, read| {
+                        reach.union(read.shifted_by(&[-own]))
+                    })
+                    .spanning_the_row()
+            });
+            ResolvedRowMask {
+                fill: mask.fill,
+                offsets: offsets.clone(),
+                reaches: reaches.collect(),
+            }
+        })
+        .collect()
+}
+
+/// The entry of the cache buffer that each of the `features` reads, for each cache load.
+fn resolve_cache_loads(
+    ctx: &CompileCtx,
+    features: &[usize],
+) -> Result<Vec<Vec<usize>>, UnmaterializedCacheOffset> {
+    // A cache buffer contains a single timestamp, with an entry for each offset the
+    // cache is read at. The slot map has the place of an offset, and the read is at
+    // `addend + feature * stride`.
+    ctx.cache_loads
+        .iter()
+        .zip(ctx.cache_load_k_contexts.iter())
+        .map(|(load_info, k_ctx)| {
+            features
+                .iter()
+                .map(|&k| {
+                    let (local_k, axis_offset) = apply_k_context_with_offset(k, k_ctx);
+                    let (src_k, _) = load_info.mapper.resolve(local_k);
+                    let feature = load_info.source_indices[src_k];
+                    if load_info.slot_map.is_empty() {
+                        return Ok(feature);
+                    }
+                    let slot = load_info
+                        .slot_map
+                        .iter()
+                        .find(|slot| slot.offset == axis_offset)
+                        .ok_or_else(|| UnmaterializedCacheOffset {
+                            cache_idx: load_info.cache_idx,
+                            offset: axis_offset,
+                            materialized: load_info
+                                .slot_map
+                                .iter()
+                                .map(|slot| slot.offset)
+                                .collect(),
+                        })?;
+                    Ok(slot.addend + feature * slot.stride)
+                })
+                .collect::<Result<Vec<_>, UnmaterializedCacheOffset>>()
+        })
+        .collect()
 }
 
 #[cfg(test)]

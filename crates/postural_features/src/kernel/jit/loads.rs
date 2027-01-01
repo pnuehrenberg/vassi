@@ -1,10 +1,14 @@
-//! Emits the loads from sources, static sources, shift tables and caches.
+//! Emits the loads from sources, static sources, caches and the tables of a section.
+
+use std::mem::offset_of;
 
 use inkwell::builder::Builder;
 use inkwell::context::Context;
+use inkwell::module::Module;
 use inkwell::values::{FloatValue, IntValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
+use super::tables::emit_table_entry;
 use super::utils::{JitStackValue, load_ctx_field, load_ctx_ptr_field, pack_f64_vec, zero_vector};
 use super::{ctx_offsets, struct_layout};
 
@@ -12,9 +16,10 @@ use super::{ctx_offsets, struct_layout};
 // Types
 // ============================================================================
 
-/// The LLVM context and the builder.
+/// The LLVM context, the module and the builder.
 pub(super) struct LlvmEnv<'a, 'ctx> {
     pub context: &'ctx Context,
+    pub module: &'a Module<'ctx>,
     pub builder: &'a Builder<'ctx>,
 }
 
@@ -33,7 +38,7 @@ pub(super) struct SourceLayout<'ctx> {
 // Main Load Functions
 // ============================================================================
 
-/// Emit LoadValue instruction.
+/// Emit LoadValue instruction. `reads` has the point and the time shift of each feature.
 ///
 /// `rows` is the row each lane reads from before this load's offset is added,
 /// one entry per lane, and `moved_rows` says whether an edge fill above this
@@ -50,7 +55,7 @@ pub(super) fn emit_load_value<'ctx>(
     ctx_ptr: PointerValue<'ctx>,
     rows: &[IntValue<'ctx>],
     moved_rows: bool,
-    load_idx: usize,
+    reads: &[(usize, i32)],
     source_idx: usize,
     has_shift: bool,
     is_sequential: bool,
@@ -75,13 +80,6 @@ pub(super) fn emit_load_value<'ctx>(
     } else {
         // Not read: nothing is clamped.
         i64_type.const_zero()
-    };
-    let needs_resolved_table = !is_sequential || (needs_clamp && constant_shift.is_none());
-    let load_resolved = if needs_resolved_table {
-        load_ctx_ptr_field(context, builder, ctx_ptr, ctx_offsets::LOAD_RESOLVED)
-    } else {
-        // Not read: no table is used.
-        ptr_type.const_null()
     };
     let source_strides = load_ctx_ptr_field(context, builder, ctx_ptr, ctx_offsets::SOURCE_STRIDES);
 
@@ -145,27 +143,6 @@ pub(super) fn emit_load_value<'ctx>(
         is_scalar,
     };
 
-    // load_resolved[load_idx]
-    let resolved_ptr = if needs_resolved_table {
-        let resolved_ptr_ptr = unsafe {
-            builder
-                .build_gep(
-                    ptr_type,
-                    load_resolved,
-                    &[i64_type.const_int(load_idx as u64, false)],
-                    "resolved_ptr_ptr",
-                )
-                .unwrap()
-        };
-        builder
-            .build_load(ptr_type, resolved_ptr_ptr, "resolved_ptr")
-            .unwrap()
-            .into_pointer_value()
-    } else {
-        // Not read: no table is used.
-        ptr_type.const_null()
-    };
-
     let mut xs_vals = Vec::with_capacity(lanes as usize);
     let mut ys_vals = Vec::with_capacity(lanes as usize);
 
@@ -175,28 +152,8 @@ pub(super) fn emit_load_value<'ctx>(
         let n_idx = if is_sequential {
             k
         } else {
-            // load_resolved[load_idx][k].n_idx
-            let resolved_offset = builder
-                .build_int_mul(
-                    k,
-                    i64_type.const_int(struct_layout::LOAD_RESOLVED_SIZE as u64, false),
-                    "resolved_offset",
-                )
-                .unwrap();
-            let resolved_entry = unsafe {
-                builder
-                    .build_gep(
-                        context.i8_type(),
-                        resolved_ptr,
-                        &[resolved_offset],
-                        "resolved_entry",
-                    )
-                    .unwrap()
-            };
-            builder
-                .build_load(i64_type, resolved_entry, "n_idx")
-                .unwrap()
-                .into_int_value()
+            let point = offset_of!((usize, i32), 0);
+            emit_table_entry(env, reads, point, k, i64_type, "n_idx").into_int_value()
         };
 
         let (x_val, y_val) = if needs_clamp {
@@ -204,41 +161,8 @@ pub(super) fn emit_load_value<'ctx>(
             let shift = if let Some(const_shift) = constant_shift {
                 i32_type.const_int(const_shift as u64, true)
             } else {
-                // load_resolved[load_idx][k].shift
-                let resolved_offset = builder
-                    .build_int_mul(
-                        k,
-                        i64_type.const_int(struct_layout::LOAD_RESOLVED_SIZE as u64, false),
-                        "resolved_offset_shift",
-                    )
-                    .unwrap();
-                let resolved_entry_for_shift = unsafe {
-                    builder
-                        .build_gep(
-                            context.i8_type(),
-                            resolved_ptr,
-                            &[resolved_offset],
-                            "resolved_entry_shift",
-                        )
-                        .unwrap()
-                };
-                let shift_ptr = unsafe {
-                    builder
-                        .build_gep(
-                            context.i8_type(),
-                            resolved_entry_for_shift,
-                            &[i64_type.const_int(
-                                struct_layout::LOAD_RESOLVED_SHIFT_OFFSET as u64,
-                                false,
-                            )],
-                            "shift_ptr",
-                        )
-                        .unwrap()
-                };
-                builder
-                    .build_load(i32_type, shift_ptr, "shift")
-                    .unwrap()
-                    .into_int_value()
+                let shift = offset_of!((usize, i32), 1);
+                emit_table_entry(env, reads, shift, k, i32_type, "shift").into_int_value()
             };
 
             let row = builder
@@ -267,52 +191,25 @@ pub(super) fn emit_load_value<'ctx>(
     JitStackValue { xs, ys }
 }
 
-/// Load shift values from pre-resolved table.
+/// Load the time span that each feature is divided by.
 pub(super) fn emit_load_shift_value<'ctx>(
     env: &LlvmEnv<'_, 'ctx>,
     ctx_ptr: PointerValue<'ctx>,
-    shift_idx: usize,
+    spans: &[f64],
     lanes: u32,
 ) -> JitStackValue<'ctx> {
-    let LlvmEnv { context, builder } = *env;
+    let LlvmEnv {
+        context, builder, ..
+    } = *env;
     let f64_type = context.f64_type();
-    let i64_type = context.i64_type();
-    let ptr_type = context.ptr_type(AddressSpace::default());
-
     let k_base = load_ctx_field(context, builder, ctx_ptr, ctx_offsets::K_BASE);
-    let shift_resolved = load_ctx_ptr_field(context, builder, ctx_ptr, ctx_offsets::SHIFT_RESOLVED);
-
-    // shift_resolved[shift_idx]
-    let resolved_ptr_ptr = unsafe {
-        builder
-            .build_gep(
-                ptr_type,
-                shift_resolved,
-                &[i64_type.const_int(shift_idx as u64, false)],
-                "shift_ptr_ptr",
-            )
-            .unwrap()
-    };
-    let resolved_ptr = builder
-        .build_load(ptr_type, resolved_ptr_ptr, "shift_ptr")
-        .unwrap()
-        .into_pointer_value();
 
     let mut vals = Vec::with_capacity(lanes as usize);
 
     for i in 0..lanes {
         let k = lane_feature(env, k_base, i);
 
-        let value_ptr = unsafe {
-            builder
-                .build_gep(f64_type, resolved_ptr, &[k], &format!("value_ptr_{i}"))
-                .unwrap()
-        };
-        let value = builder
-            .build_load(f64_type, value_ptr, &format!("value_{i}"))
-            .unwrap()
-            .into_float_value();
-
+        let value = emit_table_entry(env, spans, 0, k, f64_type, "span").into_float_value();
         vals.push(value);
     }
 
@@ -323,25 +220,25 @@ pub(super) fn emit_load_shift_value<'ctx>(
 }
 
 /// Load values from static sources (N×2 for points and vectors, N for scalars;
-/// no time dimension).
+/// no time dimension). `points` has the point that each feature reads.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_load_static_value<'ctx>(
     env: &LlvmEnv<'_, 'ctx>,
     ctx_ptr: PointerValue<'ctx>,
-    load_idx: usize,
+    points: &[usize],
     source_idx: usize,
     is_scalar: bool,
     lanes: u32,
 ) -> JitStackValue<'ctx> {
-    let LlvmEnv { context, builder } = *env;
+    let LlvmEnv {
+        context, builder, ..
+    } = *env;
     let f64_type = context.f64_type();
     let i64_type = context.i64_type();
     let ptr_type = context.ptr_type(AddressSpace::default());
 
     let k_base = load_ctx_field(context, builder, ctx_ptr, ctx_offsets::K_BASE);
     let static_sources = load_ctx_ptr_field(context, builder, ctx_ptr, ctx_offsets::STATIC_SOURCES);
-    let static_load_resolved =
-        load_ctx_ptr_field(context, builder, ctx_ptr, ctx_offsets::STATIC_LOAD_RESOLVED);
     let static_source_strides = load_ctx_ptr_field(
         context,
         builder,
@@ -381,43 +278,13 @@ pub(super) fn emit_load_static_value<'ctx>(
         .unwrap()
         .into_int_value();
 
-    // static_load_resolved[load_idx]
-    let resolved_ptr_ptr = unsafe {
-        builder
-            .build_gep(
-                ptr_type,
-                static_load_resolved,
-                &[i64_type.const_int(load_idx as u64, false)],
-                "static_resolved_ptr_ptr",
-            )
-            .unwrap()
-    };
-    let resolved_ptr = builder
-        .build_load(ptr_type, resolved_ptr_ptr, "static_resolved_ptr")
-        .unwrap()
-        .into_pointer_value();
-
     let mut xs = Vec::with_capacity(lanes as usize);
     let mut ys = Vec::with_capacity(lanes as usize);
 
     for i in 0..lanes {
         let k = lane_feature(env, k_base, i);
 
-        // static_load_resolved[load_idx][k]
-        let n_idx_ptr = unsafe {
-            builder
-                .build_gep(
-                    i64_type,
-                    resolved_ptr,
-                    &[k],
-                    &format!("static_n_idx_ptr_{i}"),
-                )
-                .unwrap()
-        };
-        let n_idx = builder
-            .build_load(i64_type, n_idx_ptr, &format!("static_n_idx_{i}"))
-            .unwrap()
-            .into_int_value();
+        let n_idx = emit_table_entry(env, points, 0, k, i64_type, "static_n_idx").into_int_value();
 
         let offset = builder
             .build_int_mul(n_idx, n_stride, &format!("static_offset_{i}"))
@@ -499,7 +366,9 @@ pub(super) fn cache_values_from<'ctx>(
     ctx_ptr: PointerValue<'ctx>,
     first: usize,
 ) -> PointerValue<'ctx> {
-    let LlvmEnv { context, builder } = *env;
+    let LlvmEnv {
+        context, builder, ..
+    } = *env;
     let values = load_ctx_ptr_field(context, builder, ctx_ptr, ctx_offsets::CACHE_VALUES);
     let first = context.i64_type().const_int(first as u64, false);
     // SAFETY: a `CachePlace` is an index into the buffer.
@@ -508,18 +377,19 @@ pub(super) fn cache_values_from<'ctx>(
 
 /// Emit LoadCacheValue instruction.
 ///
-/// `resolved_global` is a constant array in the module: the entry of the cache
-/// the feature `k` reads. A sequential load reads the entry `k` and leaves the
-/// array alone.
+/// `entries` has the entry of the cache that each feature reads. A sequential load reads
+/// the entry `k` and leaves the table alone.
 pub(super) fn emit_load_cache_value<'ctx>(
     env: &LlvmEnv<'_, 'ctx>,
     ctx_ptr: PointerValue<'ctx>,
     cache: CachePlace,
     is_sequential: bool,
-    resolved_global: PointerValue<'ctx>,
+    entries: &[usize],
     lanes: u32,
 ) -> JitStackValue<'ctx> {
-    let LlvmEnv { context, builder } = *env;
+    let LlvmEnv {
+        context, builder, ..
+    } = *env;
     let f64_type = context.f64_type();
     let i64_type = context.i64_type();
 
@@ -536,20 +406,7 @@ pub(super) fn emit_load_cache_value<'ctx>(
         let cache_k = if is_sequential {
             k
         } else {
-            let resolved_entry_ptr = unsafe {
-                builder
-                    .build_gep(
-                        i64_type,
-                        resolved_global,
-                        &[k],
-                        &format!("cache_resolved_ptr_{i}"),
-                    )
-                    .unwrap()
-            };
-            builder
-                .build_load(i64_type, resolved_entry_ptr, &format!("cache_k_{i}"))
-                .unwrap()
-                .into_int_value()
+            emit_table_entry(env, entries, 0, k, i64_type, "cache_k").into_int_value()
         };
 
         let x_addr = unsafe {
@@ -718,25 +575,22 @@ fn emit_clamped_load<'ctx>(
     load_coord_at_address(env, layout, clamped_i64, n_idx)
 }
 
-/// Load the place of each lane in the output of the program, from the table of a section.
+/// Load the place of each lane in the output of the program from `places`.
 pub(super) fn emit_load_places<'ctx>(
     env: &LlvmEnv<'_, 'ctx>,
     ctx_ptr: PointerValue<'ctx>,
-    table: PointerValue<'ctx>,
+    places: &[usize],
     lanes: u32,
 ) -> Vec<IntValue<'ctx>> {
-    let LlvmEnv { context, builder } = *env;
+    let LlvmEnv {
+        context, builder, ..
+    } = *env;
     let i64_type = context.i64_type();
     let k_base = load_ctx_field(context, builder, ctx_ptr, ctx_offsets::K_BASE);
     (0..lanes)
         .map(|lane| {
             let k = lane_feature(env, k_base, lane);
-            // SAFETY: the table has an entry for each feature of the section.
-            let entry = unsafe { builder.build_gep(i64_type, table, &[k], "place_ptr") };
-            builder
-                .build_load(i64_type, entry.unwrap(), "place")
-                .unwrap()
-                .into_int_value()
+            emit_table_entry(env, places, 0, k, i64_type, "place").into_int_value()
         })
         .collect()
 }

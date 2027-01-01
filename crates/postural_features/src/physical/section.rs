@@ -3,14 +3,12 @@
 //! The operands of a concatenation can be different expressions, and the bytecode of
 //! the whole program has the instructions of all of them. Each feature needs those of
 //! one operand. Operands of the same shape share a section, and its batches.
-//!
-//! A cache computes the entries that a later program reads.
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::slice;
 
-use super::bytecode::{ByteCode, Instruction};
+use super::bytecode::{ByteCode, CacheProgram, Instruction};
 
 /// Features of a program that run the same instructions.
 pub(crate) struct Section {
@@ -22,75 +20,64 @@ pub(crate) struct Section {
 }
 
 /// Neighboring features of a program that take the same operand at each concatenation.
-pub(crate) struct Stretch<'a> {
-    pub(crate) features: &'a [usize],
-    /// The places of the features in the output of the program.
-    places: Range<usize>,
+pub(crate) struct Stretch {
+    pub(crate) features: Range<usize>,
     /// The instructions of the program that these features need.
     pub(crate) instructions: Vec<usize>,
 }
 
-/// Divide the programs of a kernel: the `caches`, each after the caches that it reads, and
-/// the `main` program with `num_features` features.
-///
-/// A cache computes the entries that a later program reads, and its buffer has a place for
-/// these alone.
+/// Divide the programs of a kernel: the `caches`, and the `main` program with `num_features`
+/// features.
 pub(crate) fn divide_kernel(
-    caches: &[ByteCode],
+    caches: &[CacheProgram],
     main: &ByteCode,
     num_features: usize,
 ) -> Vec<Vec<Section>> {
-    let programs: Vec<&ByteCode> = caches.iter().chain([main]).collect();
-    // The features of each program that something reads.
-    let mut read = vec![Vec::new(); programs.len()];
-    read[caches.len()].extend(0..num_features);
-    let mut divided = Vec::with_capacity(programs.len());
-    for (i, bytecode) in programs.iter().enumerate().rev() {
-        read[i].sort_unstable();
-        read[i].dedup();
-        let sections = divide(bytecode, &read[i]);
-        for (cache, entries) in sections.iter().flat_map(|s| s.bytecode.cache_reads()) {
-            read[cache].extend_from_slice(entries);
-        }
-        divided.push(sections);
-    }
-    divided.reverse();
+    let programs = caches
+        .iter()
+        .map(|cache| (&cache.bytecode, cache.entries.len()))
+        .chain([(main, num_features)]);
+    let mut divided: Vec<Vec<Section>> = programs
+        .map(|(bytecode, num_features)| divide(bytecode, num_features))
+        .collect();
     for section in divided.iter_mut().flatten() {
-        section.bytecode.number_cache_entries(&read);
+        section.bytecode.number_cache_entries(caches);
     }
     divided
 }
 
-/// Divide the `features` of a program, which are in ascending order, into sections.
-fn divide(bytecode: &ByteCode, features: &[usize]) -> Vec<Section> {
+/// Divide the features of a program into sections.
+fn divide(bytecode: &ByteCode, num_features: usize) -> Vec<Section> {
     let starts = first_instructions(bytecode);
     let mut sections: Vec<Vec<Stretch>> = Vec::new();
     // The index of the section with these operations.
     let mut section_of: HashMap<String, usize> = HashMap::new();
-    let mut place = 0;
-    while let Some(&feature) = features.get(place) {
-        let path = Path::of(feature, bytecode, &starts);
-        let taken = features[place..]
-            .iter()
-            .take_while(|&&feature| path.is_taken_by(feature, bytecode));
-        let places = place..place + taken.count();
-        place = places.end;
-        let stretch = Stretch {
-            features: &features[places.clone()],
-            places,
+    let mut first = 0;
+    while first < num_features {
+        let path = Path::of(first, bytecode, &starts);
+        let end = (first + 1..num_features)
+            .find(|&feature| !path.is_taken_by(feature, bytecode))
+            .unwrap_or(num_features);
+        // All features of a stretch have the same operations.
+        let one_feature = Stretch {
+            features: first..first + 1,
             instructions: path.instructions,
         };
-        let operations = bytecode.section(slice::from_ref(&stretch)).operations();
+        let operations = bytecode.section(slice::from_ref(&one_feature)).operations();
         let section = *section_of.entry(operations).or_insert(sections.len());
         if section == sections.len() {
             sections.push(Vec::new());
         }
-        sections[section].push(stretch);
+        sections[section].push(Stretch {
+            features: first..end,
+            ..one_feature
+        });
+        first = end;
     }
     sections
         .iter()
         .map(|stretches| Section {
-            places: stretches.iter().flat_map(|s| s.places.clone()).collect(),
+            places: stretches.iter().flat_map(|s| s.features.clone()).collect(),
             bytecode: bytecode.section(stretches),
         })
         .collect()
@@ -266,8 +253,7 @@ mod tests {
     /// The features and the instructions of each section of an expression.
     fn sections_of(expression: &Expression) -> Vec<(Vec<usize>, String)> {
         let graph = expression.n();
-        let features: Vec<usize> = (0..graph.cardinality()).collect();
-        divide(&bytecode_of(&graph), &features)
+        divide(&bytecode_of(&graph), graph.cardinality())
             .into_iter()
             .map(|section| (section.places, shown(&section.bytecode)))
             .collect()
@@ -448,7 +434,7 @@ mod tests {
     #[test]
     fn a_section_has_the_table_entries_of_its_features() {
         let joined = bytecode_of(&concatenate([&distances(&[5, 6]), &distances(&[3, 1, 2])]).n());
-        let sections = divide(&joined, &[0, 1, 2, 3, 4]);
+        let sections = divide(&joined, 5);
 
         // The first load of a distance reads the point 0, and the second one its target.
         let [section] = &sections[..] else {
