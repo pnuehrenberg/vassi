@@ -1,12 +1,15 @@
 """Tests for gradient() function."""
 
+from typing import Literal
+
 import numpy as np
 import pytest
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_array_equal
 
 from vassi.postural_features import InputData
 from vassi.postural_features.common import (
     angular_velocity,
+    distance,
     gradient,
     segment,
     velocity,
@@ -107,21 +110,6 @@ class TestGradientDiff:
         assert result.shape[2] == 2  # vector output
 
 
-class TestGradientWrappedDiff:
-    """Test gradient() with metric='wrapped_diff'."""
-
-    def test_values_in_range(self):
-        p = Point("pose", 2)
-        dist = p.select([0]).to(p.select([1]), cross=False).magnitude()
-        g = gradient(dist, "wrapped_diff", windows=[-3], fill="edge")
-        kernel = g.compile()
-        data = np.random.default_rng(42).standard_normal((20, 2, 2))
-        inputs = InputData().add("pose", data)
-        result = kernel.compute(inputs)
-        finite = result[np.isfinite(result)]
-        assert np.all(finite >= -np.pi) and np.all(finite <= np.pi)
-
-
 class TestGradientModes:
     """Test mode and order parameters."""
 
@@ -150,6 +138,28 @@ class TestGradientModes:
         kernel = g.compile()
         for name in kernel.names():
             assert "gradient" in name
+
+
+class TestGradientFill:
+    """Test the rows near the start and the end of the series."""
+
+    @pytest.mark.parametrize("metric", ["diff", "wrapped_diff"])
+    def test_the_first_and_last_row_get_the_fill(
+        self, metric: Literal["diff", "wrapped_diff"]
+    ) -> None:
+        p = Point("pose", 2)
+        dist = distance(p.select([0]), p.select([1]), cross=False)
+        inputs = InputData().add(
+            "pose", np.random.default_rng(42).standard_normal((20, 2, 2))
+        )
+
+        def compute(fill: Literal["edge"] | float) -> np.ndarray:
+            changes = gradient(dist, metric, windows=[-3], fill=fill)
+            return changes.compile().compute(inputs)[:, 0, 0]
+
+        inner = compute("edge")[1:-1]
+        assert_array_equal(compute("edge"), [inner[0], *inner, inner[-1]])
+        assert_array_equal(compute(7.0), [7.0, *inner, 7.0])
 
 
 class TestGradientErrors:

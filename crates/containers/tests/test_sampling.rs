@@ -887,16 +887,6 @@ fn where_empty_result_returns_empty() {
 }
 
 #[test]
-fn where_not_directed_at_recipient_filters_foreground() {
-    let ag = common::sample_annotated_dyad_group();
-    let s = ag.sampler(Some(42));
-    let kp = columnar_store::ColumnKey::new("x");
-    // All observations are background -> not_directed_at_recipient keeps all
-    let (indices, _) = s.where_(&kp, None, None, true, None).expect("valid");
-    assert_eq!(indices.len(), ag.num_samples());
-}
-
-#[test]
 fn subsample_foreground_with_other_invalid_keypoint_errors() {
     let ag = common::sample_annotated_dyad_group();
     let s = ag.sampler(Some(42));

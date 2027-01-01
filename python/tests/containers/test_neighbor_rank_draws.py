@@ -42,7 +42,10 @@ def _points() -> _Points:
 
 
 def _dataset(points: _Points) -> AnnotatedDataset:
-    """Two groups in which actor 1 acts on 2, 2 on 3 and 3 on 1."""
+    """Two groups in which actor 1 acts on 2, 2 on 3 and 3 on 1.
+
+    Actors 2 and 3 exchange their tracks in group 2, which changes the ranks.
+    """
     rows: list[tuple[int | str, int | str, int, int, str]] = [
         (actor, recipient, 2, 6, "act") for actor, recipient in ((1, 2), (2, 3), (3, 1))
     ]
@@ -59,7 +62,10 @@ def _dataset(points: _Points) -> AnnotatedDataset:
         for actor in (1, 2, 3)
     }
     dataset = Dataset.from_trajectories(
-        {1: trajectories, 2: trajectories},
+        {
+            1: trajectories,
+            2: {1: trajectories[1], 2: trajectories[3], 3: trajectories[2]},
+        },
         group_dtype=int,
         actor_dtype=int,
         element_type="dyad",
@@ -120,6 +126,15 @@ def test_each_column_has_its_own_distances(container: _Container, call: _Call) -
     _ = call(sampler, "a", None)
     np.testing.assert_array_equal(call(sampler, "b", None)[0], by_b)
     np.testing.assert_array_equal(call(sampler, "a", None)[0], by_a)
+
+
+@every_call
+def test_each_group_has_its_own_distances(call: _Call) -> None:
+    first, second = (call(_sampler(DATASET.get(g)), "a", None)[0] for g in (1, 2))
+    assert not np.array_equal(first, second)
+    rows, _ = call(_sampler(DATASET), "a", None)
+    offset = DATASET.get(1).num_samples
+    assert rows.tolist() == [*first.tolist(), *(second + offset).tolist()]
 
 
 @every_call

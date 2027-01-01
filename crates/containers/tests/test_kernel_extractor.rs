@@ -9,7 +9,7 @@ use containers::{
     Annotated, ComputeKernel, Dataset, Dyad, ElementIterable, Error, Extractor, Group, Id,
     Individual, KernelExtractor, ScopedSources, ScopedStaticSources, SourceScope,
 };
-use ndarray::{Array2, Array3, ArrayD, ShapeBuilder};
+use ndarray::{Array2, Array3, ArrayD, ShapeBuilder, array, s};
 use postural_features::concatenate;
 use postural_features::prelude::*;
 
@@ -110,6 +110,19 @@ fn make_keypoint_trajectory(
         .expect("quantize")
 }
 
+/// Keypoints of the shape `(T, K, 2)`. In row `t`, keypoint `k` is at `(k, base + t)`.
+fn rising_keypoints(t_len: usize, n_keypoints: usize, base: f64) -> Array3<f64> {
+    Array3::from_shape_fn((t_len, n_keypoints, 2), |(t, k, axis)| {
+        if axis == 0 { k as f64 } else { base + t as f64 }
+    })
+}
+
+/// The trajectories of two individuals with the timestamps 0 to 9. Their keypoints
+/// `"kp"` have a base of 0 and of 50, see [`rising_keypoints`].
+fn make_two_trajectories(n_keypoints: usize) -> [TrajectoryView<Quantized>; 2] {
+    [0.0, 50.0].map(|base| common::make_keypoint_track(0, rising_keypoints(10, n_keypoints, base)))
+}
+
 #[test]
 fn individual_flatten_kernel() {
     let n_kp: usize = 3;
@@ -182,9 +195,9 @@ fn dyad_concatenate_kernel() {
     assert_eq!(kernel.dimensionality(), 1);
 
     let mut actor_sources = BTreeMap::new();
-    actor_sources.insert("keypoints".to_string(), "actor_pose".to_string());
+    actor_sources.insert("kp".to_string(), "actor_pose".to_string());
     let mut recipient_sources = BTreeMap::new();
-    recipient_sources.insert("keypoints".to_string(), "recipient_pose".to_string());
+    recipient_sources.insert("kp".to_string(), "recipient_pose".to_string());
 
     let extractor = KernelExtractor::for_dyad(
         ComputeKernel::Raw(Arc::new(kernel)),
@@ -200,29 +213,25 @@ fn dyad_concatenate_kernel() {
     // K * D = (N*2 + N*2) * 1 = N*4
     assert_eq!(nf, n_kp * 4);
 
-    let traj_a = make_keypoint_trajectory(0, 9, n_kp);
-    let traj_b = make_keypoint_trajectory(0, 9, n_kp);
-    let dyad = Dyad::new(traj_a, traj_b);
+    let [actor, recipient] = make_two_trajectories(n_kp);
+    let dyad = Dyad::new(actor, recipient);
 
     let indices = vec![0, 3, 7];
     let mut out = Array2::zeros((indices.len(), nf));
     extractor.extract(&dyad, &indices, &mut out.view_mut());
 
-    // Both trajectories have the same data (same make_keypoint_trajectory args).
-    // Output: [actor_kp0_x, actor_kp0_y, actor_kp1_x, actor_kp1_y,
-    //          recip_kp0_x, recip_kp0_y, recip_kp1_x, recip_kp1_y]
-    let half = n_kp * 2;
-    for (row, &idx) in indices.iter().enumerate() {
-        let t = idx as f64;
-        for k in 0..n_kp {
-            // Actor half
-            assert!((out[[row, k * 2]] - k as f64).abs() < 1e-10);
-            assert!((out[[row, k * 2 + 1]] - t).abs() < 1e-10);
-            // Recipient half
-            assert!((out[[row, half + k * 2]] - k as f64).abs() < 1e-10);
-            assert!((out[[row, half + k * 2 + 1]] - t).abs() < 1e-10);
-        }
-    }
+    // The x and y of both keypoints of the actor, then of the recipient.
+    let expected = array![
+        [0.0, 0.0, 1.0, 0.0, 0.0, 50.0, 1.0, 50.0],
+        [0.0, 3.0, 1.0, 3.0, 0.0, 53.0, 1.0, 53.0],
+        [0.0, 7.0, 1.0, 7.0, 0.0, 57.0, 1.0, 57.0],
+    ];
+    assert_eq!(out, expected);
+
+    let config = common::sample_category_config();
+    let no_intervals = common::labeled_intervals(config.dtype(), &[], &[]);
+    let annotated = dyad.with_annotations(&no_intervals, config).unwrap();
+    assert_eq!(common::features(&extractor, &annotated, &indices), out);
 }
 
 #[test]
@@ -909,81 +918,13 @@ fn annotated_individual_extract() {
     }
 }
 
-#[test]
-fn annotated_dyad_extract() {
-    let n_kp: usize = 2;
-    let actor = ExprBuilder::<Point>::new("actor_pose", n_kp);
-    let recipient = ExprBuilder::<Point>::new("recipient_pose", n_kp);
-    let kernel = concatenate!(&actor.flatten(), &recipient.flatten())
-        .compile()
-        .unwrap();
-
-    let mut actor_sources = BTreeMap::new();
-    actor_sources.insert("keypoints".to_string(), "actor_pose".to_string());
-    let mut recipient_sources = BTreeMap::new();
-    recipient_sources.insert("keypoints".to_string(), "recipient_pose".to_string());
-
-    let extractor = KernelExtractor::for_dyad(
-        ComputeKernel::Raw(Arc::new(kernel)),
-        actor_sources,
-        recipient_sources,
-        None,
-        None,
-        None,
-    )
-    .unwrap();
-
-    let nf = Extractor::<Dyad<Annotated>>::num_features(&extractor);
-
-    let traj_a = make_keypoint_trajectory(0, 9, n_kp);
-    let traj_b = make_keypoint_trajectory(0, 9, n_kp);
-    let dyad = Dyad::new(traj_a, traj_b);
-    let cat_config = common::sample_category_config();
-
-    let obs = {
-        use tabular_intervals::{Integer, IntervalTable};
-        IntervalTable::<Integer>::new(vec![], vec![])
-            .unwrap()
-            .with_column("category", {
-                let codes: Vec<u8> = vec![];
-                ColumnBuffer::from_vec(codes)
-                    .into_categorical_column(ndarray::IxDyn(&[0]), Arc::clone(cat_config.dtype()))
-                    .expect("empty categorical")
-            })
-            .unwrap()
-    };
-    let annotated = dyad.with_annotations(&obs, cat_config).unwrap();
-
-    let indices = vec![0, 3, 7];
-    let mut out = Array2::zeros((indices.len(), nf));
-    extractor.extract(&annotated, &indices, &mut out.view_mut());
-
-    let half = n_kp * 2;
-    for (row, &idx) in indices.iter().enumerate() {
-        let t = idx as f64;
-        for k in 0..n_kp {
-            assert!((out[[row, k * 2]] - k as f64).abs() < 1e-10);
-            assert!((out[[row, k * 2 + 1]] - t).abs() < 1e-10);
-            assert!((out[[row, half + k * 2]] - k as f64).abs() < 1e-10);
-            assert!((out[[row, half + k * 2 + 1]] - t).abs() < 1e-10);
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Test helper for additional/static source tests
 // ---------------------------------------------------------------------------
 
-/// Create a (T, N, 2) array with known values: arr[t, k, 0] = k, arr[t, k, 1] = (base + t).
+/// [`rising_keypoints`] as a source array.
 fn make_known_array3(t_len: usize, n_keypoints: usize, base: f64) -> Arc<ArrayD<f64>> {
-    let mut arr = Array3::<f64>::zeros((t_len, n_keypoints, 2));
-    for t in 0..t_len {
-        for k in 0..n_keypoints {
-            arr[[t, k, 0]] = k as f64;
-            arr[[t, k, 1]] = base + t as f64;
-        }
-    }
-    Arc::new(arr.into_dyn())
+    Arc::new(rising_keypoints(t_len, n_keypoints, base).into_dyn())
 }
 
 #[test]
@@ -1605,8 +1546,9 @@ fn extract_keyed_scoped_additional_group_dyad() {
 
     // Build a Group<Dyad> with 2 actors → 2 dyads: (1,2) and (2,1).
     let mut trajs = BTreeMap::new();
-    trajs.insert(Id::I64(1), make_keypoint_trajectory(0, 9, n_kp));
-    trajs.insert(Id::I64(2), make_keypoint_trajectory(0, 9, n_kp));
+    let [first, second] = make_two_trajectories(n_kp);
+    trajs.insert(Id::I64(1), first);
+    trajs.insert(Id::I64(2), second);
     let group = Group::<Dyad>::from_trajectories(trajs, DiscreteDType::I64).unwrap();
 
     // Scoped additional: PerDyad with different base values per dyad pair.
@@ -1617,9 +1559,9 @@ fn extract_keyed_scoped_additional_group_dyad() {
     scoped.insert("extra".to_string(), SourceScope::PerDyad(per_dyad));
 
     let mut actor_sources = BTreeMap::new();
-    actor_sources.insert("keypoints".to_string(), "actor_pose".to_string());
+    actor_sources.insert("kp".to_string(), "actor_pose".to_string());
     let mut recipient_sources = BTreeMap::new();
-    recipient_sources.insert("keypoints".to_string(), "recip_pose".to_string());
+    recipient_sources.insert("kp".to_string(), "recip_pose".to_string());
 
     let extractor = KernelExtractor::with_scoped_sources(
         ComputeKernel::Raw(Arc::clone(&kernel)),
@@ -1632,30 +1574,25 @@ fn extract_keyed_scoped_additional_group_dyad() {
     .unwrap();
 
     let nf = Extractor::<Dyad>::num_features(&extractor);
-    let extra_offset = 2 * n_kp * 2; // actor_pose + recip_pose features
     let indices = vec![0usize, 5];
 
     for (group_id, key, elem) in group.keyed_elements() {
         let mut out = Array2::<f64>::zeros((indices.len(), nf));
         extractor.extract_keyed(elem, key, group_id, &indices, &mut out.view_mut());
 
-        let base = match key {
-            (Id::I64(1), Id::I64(2)) => 100.0,
-            (Id::I64(2), Id::I64(1)) => 200.0,
+        // The y of both keypoints of the actor, the recipient and the scoped source.
+        let expected = match key {
+            (Id::I64(1), Id::I64(2)) => array![
+                [0.0, 0.0, 50.0, 50.0, 100.0, 100.0],
+                [5.0, 5.0, 55.0, 55.0, 105.0, 105.0],
+            ],
+            (Id::I64(2), Id::I64(1)) => array![
+                [50.0, 50.0, 0.0, 0.0, 200.0, 200.0],
+                [55.0, 55.0, 5.0, 5.0, 205.0, 205.0],
+            ],
             _ => panic!("unexpected dyad key: {key:?}"),
         };
-
-        for (row, &idx) in indices.iter().enumerate() {
-            let t = idx as f64;
-            for k in 0..n_kp {
-                let y_val = out[[row, extra_offset + k * 2 + 1]];
-                assert!(
-                    (y_val - (base + t)).abs() < 1e-10,
-                    "dyad {key:?} extra y: row={row}, k={k}, expected {}, got {y_val}",
-                    base + t,
-                );
-            }
-        }
+        assert_eq!(out.slice(s![.., 1..;2]), expected, "dyad {key:?}");
     }
 }
 

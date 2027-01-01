@@ -12,6 +12,18 @@ from vassi.containers.sampling import DistanceMatrix, KernelExtractor, Sampler
 from vassi.containers.scoping.interaction_scope import AnyDyad
 from vassi.postural_features.expressions.temporal import Point
 
+#: The rows of a dyad with the timestamps 1 to 10: all, those of the intervals [2, 5]
+#: and [7, 9], and the others.
+ALL = list(range(10))
+ACTIVE = [1, 2, 3, 4, 6, 7, 8]
+REST = [0, 5, 9]
+
+
+def _rows_in_both_groups(rows_by_dyad: dict[int, list[int]]) -> list[int]:
+    """The rows of a dataset with two equal groups of six dyads."""
+    rows = [10 * dyad + row for dyad, kept in rows_by_dyad.items() for row in kept]
+    return rows + [60 + row for row in rows]
+
 
 class TestWhere:
     def test_filter_then_subsample_returns_new_sampler(
@@ -49,6 +61,63 @@ class TestWhere:
         assert not np.array_equal(idx_a, idx_b), (
             "chained subsample_indices_from calls must draw different samples"
         )
+
+    @pytest.mark.parametrize(
+        ("category", "neighbor_rank", "expected", "expected_not_directed"),
+        [
+            (
+                None,
+                None,
+                dict.fromkeys(range(6), ALL),
+                {0: REST, 1: ALL, 2: ALL, 3: REST, 4: REST, 5: ALL},
+            ),
+            (
+                None,
+                [0],
+                {0: ALL, 2: ALL, 5: ALL},
+                {0: REST, 2: ALL, 5: ALL},
+            ),
+            (
+                AnyDyad("a"),
+                None,
+                dict.fromkeys(range(6), ACTIVE),
+                {1: ACTIVE, 2: ACTIVE, 5: ACTIVE},
+            ),
+            (
+                AnyDyad("a"),
+                [0],
+                {0: ACTIVE, 2: ACTIVE, 5: ACTIVE},
+                {2: ACTIVE, 5: ACTIVE},
+            ),
+        ],
+        ids=["alone", "rank", "category", "rank and category"],
+    )
+    def test_not_directed_at_recipient_keeps_the_background_of_a_dyad(
+        self,
+        annotated_three_actor_dataset_with_named_groups: AnnotatedDataset,
+        category: AnyDyad | None,
+        neighbor_rank: list[int] | None,
+        expected: dict[int, list[int]],
+        expected_not_directed: dict[int, list[int]],
+    ) -> None:
+        """The dyads 0 to 5 of a group are alice with bob, alice with carol, bob with
+        alice, bob with carol, carol with alice and carol with bob. Those with an
+        interval are 0, 3 and 4. The recipient is the nearest neighbor in 0, 2 and 5.
+        """
+        sampler = Sampler(
+            annotated_three_actor_dataset_with_named_groups, random_state=0
+        )
+        rows, _ = sampler.where(
+            category=category, neighbor_rank=neighbor_rank, keypoint_key="keypoints"
+        )
+        assert rows.tolist() == _rows_in_both_groups(expected)
+        rows, _ = sampler.where(
+            category=category,
+            neighbor_rank=neighbor_rank,
+            not_directed_at_recipient=True,
+            keypoint_key="keypoints",
+        )
+        assert rows.tolist() == _rows_in_both_groups(expected_not_directed)
 
 
 class TestSubsampleForegroundWithOther:

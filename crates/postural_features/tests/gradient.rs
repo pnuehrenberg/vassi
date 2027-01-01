@@ -2,8 +2,11 @@
 
 mod common;
 
+use std::f64::consts::PI;
+
 use approx::assert_relative_eq;
 use common::{make_inputs, make_test_data};
+use ndarray::Array2;
 use postural_features::builder::ExprBuilder;
 use postural_features::common::{
     gradient_angle, gradient_diff, gradient_displacement, gradient_wrapped,
@@ -148,37 +151,54 @@ fn test_gradient_displacement_order_2_compiles_and_runs() {
 }
 
 #[test]
-fn test_gradient_wrapped_wraps_angles() {
-    let p = ExprBuilder::<Point>::new("pose", 2);
-    let scalar = p
-        .select(&[0])
-        .unwrap()
-        .to(&p.select(&[1]).unwrap(), false)
-        .unwrap()
-        .magnitude();
+fn test_gradient_wrapped_across_pi() {
+    // Angles, the order of the gradient and the expected change. A row has the change
+    // from the row before it to the row after it. The first and the last row copy the
+    // nearest one.
+    let turn = 2.0 * PI;
+    let cases = [
+        // The angle grows from 3.0 to 3.6 and falls to 2.7. It crosses pi both times.
+        (
+            vec![3.0, 3.1, 3.3 - turn, 3.6 - turn, 3.4 - turn, 3.1, 2.7],
+            1,
+            vec![0.3, 0.3, 0.5, 0.1, -0.5, -0.7, -0.7],
+        ),
+        // The range is [-pi, pi): half a turn is -pi in both directions.
+        (
+            vec![0.0, 0.0, PI, 0.0, 0.0],
+            1,
+            vec![-PI, -PI, 0.0, -PI, -PI],
+        ),
+        // The first order is 3, 3, 0, -3, -3. The second one is not wrapped.
+        (
+            vec![0.0, 0.0, 3.0, 0.0, 0.0],
+            2,
+            vec![-3.0, -3.0, -6.0, -3.0, -3.0],
+        ),
+    ];
 
-    let result = gradient_wrapped(
-        &scalar,
-        &[-3],
-        FillMode::Edge,
-        BroadcastMode::ElementWise,
-        GradientMode::Derivative,
-        1,
-    )
-    .unwrap();
+    for (angles, order, expected) in cases {
+        let data = Array2::from_shape_vec((angles.len(), 1), angles).unwrap();
+        let inputs = InputData::new().add_scalar("angle", data.view()).unwrap();
+        for (mode, timesteps) in [(GradientMode::Change, 1.0), (GradientMode::Derivative, 2.0)] {
+            let kernel = gradient_wrapped(
+                &ExprBuilder::<Scalar>::new("angle", 1),
+                &[-3],
+                FillMode::Edge,
+                BroadcastMode::ElementWise,
+                mode,
+                order,
+            )
+            .unwrap()
+            .compile()
+            .unwrap();
+            let result = kernel.compute(&inputs, None).unwrap();
 
-    let kernel = result.compile().unwrap();
-    let data = make_test_data(10, 2);
-    let inputs = make_inputs("pose", data.view());
-    let output = kernel.compute(&inputs, None).unwrap();
-
-    // All wrapped gradient values should be in [-pi, pi]
-    for &v in output.iter() {
-        if v.is_finite() {
-            assert!(
-                (-std::f64::consts::PI..=std::f64::consts::PI).contains(&v),
-                "wrapped value {v} outside [-pi, pi]"
-            );
+            assert_eq!(result.shape(), &[expected.len(), 1, 1]);
+            let divisor = f64::powi(timesteps, order as i32);
+            for (t, change) in expected.iter().enumerate() {
+                assert_relative_eq!(result[[t, 0, 0]], change / divisor, epsilon = 1e-10);
+            }
         }
     }
 }

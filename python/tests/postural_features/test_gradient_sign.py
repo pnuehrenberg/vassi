@@ -24,6 +24,7 @@ from numpy.testing import assert_allclose
 from vassi.postural_features import InputData, Layout
 from vassi.postural_features.common import (
     Segment,
+    angle,
     angular_change,
     angular_speed,
     angular_velocity,
@@ -41,10 +42,9 @@ HALF = 1  # (|w| - 1) / 2 for a window of 3
 SPAN = 2 * HALF
 INTERIOR = list(range(HALF, TIMESTAMPS - HALF))
 TURN_PER_TIMESTAMP = math.pi / 6
-SLIDE_PER_TIMESTAMP = 0.25
 BOTH_SIGNS = pytest.mark.parametrize("window", [3, -3])
 
-LAYOUT = Layout().entry("mover").entry("hub").entry("tip").entry("slider")
+LAYOUT = Layout().entry("mover").entry("hub").entry("tip").entry("east")
 
 
 def trajectory() -> np.ndarray:
@@ -54,19 +54,19 @@ def trajectory() -> np.ndarray:
     samples one step either side of ``t`` is exactly :math:`4t`. ``hub``
     stands still at the origin and ``tip`` circles it counter-clockwise at a
     fixed angle per timestamp, so the ``hub -> tip`` direction turns by a
-    constant positive amount. ``slider`` runs along +x at a fixed rate, giving
-    a scalar whose difference over one window stays well inside
-    :math:`(-\\pi, \\pi]` and so survives angle wrapping untouched.
+    constant positive amount. ``east`` stands still at ``(1, 0)``. The angle
+    from ``hub -> east`` to ``hub -> tip`` starts at ``2`` and jumps by
+    :math:`-2\\pi` where it crosses :math:`\\pi`, between two interior timestamps.
     """
     t = np.arange(TIMESTAMPS, dtype=np.float64)
-    angle = t * TURN_PER_TIMESTAMP
+    heading = 2.0 + t * TURN_PER_TIMESTAMP
     return np.ascontiguousarray(
         np.stack(
             [
                 np.stack([t**2, np.zeros(TIMESTAMPS)], axis=1),
                 np.zeros((TIMESTAMPS, 2)),
-                np.stack([np.cos(angle), np.sin(angle)], axis=1),
-                np.stack([SLIDE_PER_TIMESTAMP * t, np.zeros(TIMESTAMPS)], axis=1),
+                np.stack([np.cos(heading), np.sin(heading)], axis=1),
+                np.tile([1.0, 0.0], (TIMESTAMPS, 1)),
             ],
             axis=1,
         )
@@ -112,9 +112,10 @@ def mover_distance() -> Scalar:
     return distance(pose().select(["hub"]), pose().select(["mover"]), cross=False)
 
 
-def slider_distance() -> Scalar:
-    """Distance from the origin to ``slider``: a small, monotone scalar."""
-    return distance(pose().select(["hub"]), pose().select(["slider"]), cross=False)
+def body_angle() -> Scalar:
+    """Angle from ``hub -> east`` to the body axis, in :math:`[-\\pi, \\pi]`."""
+    x_axis = segment(pose().select(["hub"]), pose().select(["east"]), cross=False)
+    return angle(x_axis, body_axis(), cross=False)
 
 
 def growth_rate() -> np.ndarray:
@@ -300,26 +301,26 @@ class TestGradientMetrics:
     ) -> None:
         result = evaluate(
             gradient(
-                slider_distance(),
+                body_angle(),
                 "wrapped_diff",
                 windows=[window],
                 fill="edge",
                 mode="derivative",
             )
         )
-        expected = orientation(window) * SLIDE_PER_TIMESTAMP
+        expected = orientation(window) * TURN_PER_TIMESTAMP
         assert_allclose(result[:, 0], expected, atol=1e-12)
 
     @BOTH_SIGNS
     def test_wrapped_diff_change_is_the_undivided_difference(self, window: int) -> None:
         result = evaluate(
             gradient(
-                slider_distance(),
+                body_angle(),
                 "wrapped_diff",
                 windows=[window],
                 fill="edge",
                 mode="change",
             )
         )
-        expected = orientation(window) * SPAN * SLIDE_PER_TIMESTAMP
+        expected = orientation(window) * SPAN * TURN_PER_TIMESTAMP
         assert_allclose(result[:, 0], expected, atol=1e-12)

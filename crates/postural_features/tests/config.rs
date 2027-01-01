@@ -1685,15 +1685,26 @@ gradient(dist, "diff", windows=[-3], fill="edge", cross=False).compile()
 
 #[test]
 fn test_config_gradient_wrapped_diff() {
-    let src = r#"from vassi.postural_features.expressions.temporal import Point
+    let src = r#"from vassi.postural_features.expressions.temporal import Scalar
 from vassi.postural_features.common import gradient
-pose = Point("pose", 2)
-dist = pose.select([0]).to(pose.select([1]), cross=False).magnitude()
-gradient(dist, "wrapped_diff", windows=[-3], fill="edge", cross=False).compile()
+heading = Scalar("heading", 1)
+gradient(heading, "wrapped_diff", windows=[-3], fill="edge", cross=False, mode="change").compile()
 "#;
     let k = temporal_kernel(src);
     assert_eq!(k.num_features(), 1);
     assert_eq!(k.dimensionality(), 1);
+
+    // The heading grows by 0.1 per timestamp, from 3.0 to 3.4, and crosses pi.
+    let turn = 2.0 * std::f64::consts::PI;
+    let headings = array![[3.0], [3.1], [3.2 - turn], [3.3 - turn], [3.4 - turn]];
+    let inputs = InputData::new()
+        .add_scalar("heading", headings.view())
+        .unwrap();
+    let result = k.compute(&inputs, None).unwrap();
+    assert_eq!(result.shape(), &[5, 1, 1]);
+    for change in result {
+        assert_relative_eq!(change, 0.2, epsilon = 1e-10);
+    }
 }
 
 #[test]

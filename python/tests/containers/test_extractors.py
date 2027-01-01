@@ -11,6 +11,7 @@ import numpy.typing as npt
 import pytest
 from sklearn.tree import DecisionTreeClassifier
 
+from tests._columns import make_quantized_with_keypoints
 from tests.containers.conftest import (
     make_two_group_annotations_with_background,
     make_two_group_keypoint_dataset,
@@ -229,6 +230,27 @@ def _four_sources(**sources: object) -> KernelExtractor:
         StaticScalar("size", 1),
     ]
     return KernelExtractor(concatenate(features).compile(), **sources)  # pyright: ignore[reportArgumentType]
+
+
+def test_the_columns_of_a_dyad_are_those_of_the_actor_and_the_recipient() -> None:
+    first = make_quantized_with_keypoints([0.0, 1.0], [(1.0, 2.0), (3.0, 4.0)])
+    second = make_quantized_with_keypoints([0.0, 1.0], [(5.0, 6.0), (7.0, 8.0)])
+    dataset = Dataset.from_trajectories(
+        {0: {1: first, 2: second}},
+        group_dtype=int,
+        actor_dtype=int,
+        element_type="dyad",
+    )
+    positions = [Point("actor", 1).flatten(), Point("recipient", 1).flatten()]
+    extractor = KernelExtractor(
+        concatenate(positions).compile(),
+        {"keypoints": "actor"},
+        recipient_sources={"keypoints": "recipient"},
+    )
+    features, _ = dataset.sampler().sample(1.0, extractor)
+    first_to_second = [[1.0, 2.0, 5.0, 6.0], [3.0, 4.0, 7.0, 8.0]]
+    second_to_first = [[5.0, 6.0, 1.0, 2.0], [7.0, 8.0, 3.0, 4.0]]
+    assert features.tolist() == first_to_second + second_to_first
 
 
 def test_sources_can_be_any_mapping(raw_dyad_group: Group) -> None:
