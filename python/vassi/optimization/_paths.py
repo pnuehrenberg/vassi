@@ -32,9 +32,10 @@ def file_path(argument: str, value: Path | str) -> Path:
 def temporary_journal() -> Generator[Path]:
     """Yield the path of a journal in a temporary folder, which is deleted at the end.
 
-    After an error in one worker, another one can still run. It could create files in
-    the folder during the deletion, and the deletion would fail. The folder therefore
-    gets another name first, and the worker fails at its next access to the journal.
+    After an error in one rank, the workers of another one can still run. They could
+    create files in the folder during the deletion, and the deletion would fail. The
+    folder therefore gets another name first, and a worker fails at its next access to
+    the journal.
 
     Windows refuses both while a worker has the journal open. The folder then stays, and
     the caller sees the error of the worker.

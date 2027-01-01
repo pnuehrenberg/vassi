@@ -111,6 +111,7 @@ from vassi.optimization._records import (
 )
 from vassi.optimization._same_settings import record_settings, require_same_settings
 from vassi.optimization._sendable import require_sendable
+from vassi.optimization._workers import workers_end_with_an_error
 from vassi.optimization.distributed import (
     Environment,
     limited_process_pool,
@@ -359,8 +360,10 @@ def _completed_trials(study: optuna.Study) -> int:
     return len(study.get_trials(deepcopy=False, states=completed))
 
 
-def _make_storage(path: Path, lock: LockKind) -> JournalStorage:
-    """Open the journal at ``path`` with the given kind of lock.
+def _lock_of_journal(
+    path: Path, lock: LockKind
+) -> JournalFileSymlinkLock | JournalFileOpenLock:
+    """Return the lock that a process acquires before it writes to the journal.
 
     The symlink lock is the default of Optuna. It works on all versions of NFS, but not
     on drives without symbolic links. The open lock creates a file with ``O_EXCL``,
@@ -369,12 +372,17 @@ def _make_storage(path: Path, lock: LockKind) -> JournalStorage:
     # Optuna accepts only a string, to which it appends ``.lock``. The symbolic link
     # leads to this path. A relative one would start at the folder of the link.
     journal = str(path.absolute())
-    lock_obj = (
+    return (
         JournalFileSymlinkLock(journal)
         if lock == "symlink"
         else JournalFileOpenLock(journal)
     )
-    return JournalStorage(JournalFileBackend(journal, lock_obj=lock_obj))
+
+
+def _make_storage(path: Path, lock: LockKind) -> JournalStorage:
+    """Open the journal at ``path`` with the given kind of lock."""
+    lock_obj = _lock_of_journal(path, lock)
+    return JournalStorage(JournalFileBackend(str(path.absolute()), lock_obj=lock_obj))
 
 
 def _studies_in(path: Path, names: list[str]) -> str:
@@ -692,10 +700,9 @@ def _run_local_parallel(
 
     An exception in a worker is raised here by ``Future.result()``. With
     ``as_completed`` this happens as soon as the first worker fails, whatever
-    the order in which the workers were submitted. The pool then cancels the
-    tasks that have not started yet. Workers that are already running finish
-    their trials, unless the journal is a temporary file. The search then deletes
-    this file, and the workers fail when they next access it.
+    the order in which the workers were submitted. The other workers are ended
+    first, also during a trial. They would otherwise write to the journal of the
+    next search at the same path.
 
     Returns:
         The number of threads that each worker got. It is computed here, before
@@ -707,7 +714,10 @@ def _run_local_parallel(
     threads = resolve_threads_per_worker(n_jobs, threads_per_worker)
     require_sendable({**vars(spec), "dataset": dataset_factory})
 
-    with limited_process_pool(n_jobs, threads_per_worker=threads, rank=rank) as pool:
+    with (
+        limited_process_pool(n_jobs, threads_per_worker=threads, rank=rank) as pool,
+        workers_end_with_an_error(pool, _lock_of_journal(storage_path, lock)),
+    ):
         futures: list[Future[None]] = []
         for widx, count in enumerate(counts):
             if count == 0:
@@ -835,11 +845,10 @@ def run_optuna_hyperparameter_search(
     change.
 
     An exception in one of the functions that you pass is raised by the call at
-    once. A journal at ``storage_path`` keeps the trials that were completed.
-    Without a ``storage_path``, all trials are lost. With a ``storage_path`` and
-    several workers, the others still finish their share of the trials, and the
-    script does not exit before that. With several ranks, an exception that you
-    do not catch ends all ranks and their workers, even during a trial.
+    once. It ends all workers of the rank, even during a trial. With several ranks,
+    an exception that you do not catch also ends the other ranks and their workers.
+    A journal at ``storage_path`` keeps the trials that were completed. Without a
+    ``storage_path``, all trials are lost.
 
     ``random_state`` is the seed of the run. It decides which parameters are
     proposed and how the folds of each trial are split. The sampling function
