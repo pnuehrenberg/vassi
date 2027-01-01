@@ -1,7 +1,7 @@
 """Run the Python blocks of worked prompts, and check claims of their prose.
 
-The blocks of a prompt run in order and in one namespace, against a small
-dataset.
+The blocks of a prompt run in order and in one namespace. Most of them run with the
+example files of the documentation, and with the files that other prompts make of them.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from itertools import combinations
 from pathlib import Path
 from runpy import run_path
 from shutil import copyfile
-from textwrap import indent
+from textwrap import dedent, indent
 from traceback import extract_tb
 from typing import Literal, cast, override
 
@@ -25,8 +25,8 @@ import numpy as np
 import numpy.typing as npt
 import optuna
 import polars as pl
-import polars.selectors as cs
 import pytest
+from example_rats import ANNOTATIONS, RATS, SESSIONS, write_files
 from sklearn.ensemble import (
     ExtraTreesClassifier,
     HistGradientBoostingClassifier,
@@ -37,14 +37,20 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.tree import DecisionTreeClassifier
 from xgboost import XGBClassifier
 
+from tests._docs_source import DOCS_SOURCE
+from tests._paths import SCRIPTS
 from tests._rats_fixtures import (
     ETHOGRAM,
-    RATS,
     SCORED_CONFIGS,
-    SESSIONS,
     actor_keypoint_extractor,
+    check_tracks,
+    detected_poses,
     dyad_intervals,
+    intervals_of,
+    invented_poses,
     partly_scored_rats,
+    wide_table,
+    write_lines,
     write_partly_scored_rats,
     write_rats,
 )
@@ -101,8 +107,6 @@ from vassi.review._observations import Observations
 from vassi.tabular_intervals import QuantizedIntervalTable
 from vassi.trajectory.trajectory import QuantizedTrajectoryView
 
-# One session, rat, times and poses for each track.
-type _Tracks = list[tuple[str, str, npt.NDArray[np.float64], npt.NDArray[np.float64]]]
 type _SamplingFn = SamplingFn[AnnotatedDataset, BaseExtractor, CategoryConfig]
 # The features, labels and config that a sampling function returns.
 type _Drawn = tuple[npt.NDArray[np.float64], npt.NDArray[np.uint8], CategoryConfig]
@@ -119,11 +123,15 @@ _LEFT_OPEN = re.compile(r"^(\w+) = [^#\n]*\.\.\..*$", re.MULTILINE)
 _N_TIMESTAMPS = 120
 _CONFIG = CategoryConfig(ETHOGRAM, background="background")
 _DYAD = ["group", "actor", "recipient"]
-_ARENA: dict[str, object] = {
-    "corners": np.array([[0.0, 0.0], [9.0, 0.0], [9.0, 9.0], [0.0, 9.0]]),
-    "food": np.array([[2.0, 3.0]]),
-    "shelter": np.array([[7.0, 3.0]]),
-}
+# The code on the page of the guides: the landmarks, and the function `load_my_pose`.
+_LANDMARKS, _LOAD_MY_POSE = (
+    dedent(block)
+    for block in re.findall(
+        r"^\.\. code-block:: python\n\n((?: {3}.*\n|\n)+)",
+        (DOCS_SOURCE / "guides.rst").read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+)
 _A_TO_B = ("session_01", "rat_a", "rat_b")
 _B_TO_A = ("session_01", "rat_b", "rat_a")
 
@@ -132,10 +140,11 @@ def _prompt_path(prompt_id: str) -> Path:
     return prompts_dir() / f"{prompt_id}.md"
 
 
-def _blocks(prompt_id: str, *sections: str) -> list[str]:
+def _blocks(prompt_id: str, *sections: str, without: Collection[str] = ()) -> list[str]:
     """The Python blocks of a prompt, on the line numbers they have in its file.
 
-    ``sections`` selects the blocks below the headings that start with these texts.
+    ``sections`` selects the blocks below the headings that start with these texts, and
+    ``without`` leaves out those below other headings.
     """
     text = _prompt_path(prompt_id).read_text(encoding="utf-8")
     blocks: list[tuple[str, str]] = []
@@ -146,11 +155,16 @@ def _blocks(prompt_id: str, *sections: str) -> list[str]:
         elif part["language"] == "python":
             above = "\n" * text.count("\n", 0, part.start("code"))
             blocks.append((heading, above + part["code"]))
-    for section in sections:
+    for section in (*sections, *without):
         assert any(h.startswith(section) for h, _ in blocks), (
             f"{prompt_id}: no code below a heading that starts with {section!r}"
         )
-    return [b for h, b in blocks if not sections or h.startswith(sections)]
+    return [
+        block
+        for heading, block in blocks
+        if (not sections or heading.startswith(sections))
+        and not heading.startswith(tuple(without))
+    ]
 
 
 def _checked_print(code: str) -> Callable[..., None]:
@@ -187,13 +201,14 @@ def _run(
     *,
     left_open: Collection[str] = (),
     sections: Sequence[str] = (),
+    without: Collection[str] = (),
 ) -> dict[str, object]:
     """Run the blocks of a prompt, or those of some of its sections.
 
     ``left_open`` lists the names whose value these blocks leave open and
     ``namespace`` supplies.
     """
-    blocks = _blocks(prompt_id, *sections)
+    blocks = _blocks(prompt_id, *sections, without=without)
     removed = [name for block in blocks for name in _LEFT_OPEN.findall(block)]
     assert sorted(removed) == sorted(left_open)
     for block in blocks:
@@ -316,43 +331,47 @@ def rats(tmp_path: Path) -> Dataset:
 
 @pytest.fixture(scope="module")
 def arena(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A folder with the files of the guides: config, tracks and annotations.
+    """A folder with the example files, and the files that the guides make of them.
 
-    The tracks have 1440 rows of dyads.
+    The guides write the tracks, the annotations and the config. The tracks have 1440
+    rows of dyads.
     """
     folder = tmp_path_factory.mktemp("arena")
+    write_files(folder)
     config = "\n".join(_blocks("feature_config"))
     _ = (folder / "arena_config.py").write_text(config, encoding="utf-8")
-    write_rats(folder / "rats.arrow", _N_TIMESTAMPS)
-    write_rats(folder / "new_rats.arrow", 60)
-    _observations().to_file(folder / "observations.arrow")
+    tracks = _script_for("import_external_tracks", "Wide CSV")
+    new_recording = {
+        'SESSIONS = ["session_01", "session_02"]': _prose_code(
+            "training_a_classifier", "SESSIONS = "
+        ),
+        "rats.arrow": "new_rats.arrow",
+    }
+    with chdir(folder):
+        exec(tracks, {})
+        exec(_replaced(tracks, new_recording), {})
+        _ = _table_from(*_blocks("import_annotations", "Intervals from a CSV"))
     return folder
 
 
-def _observations() -> QuantizedIntervalTable:
-    """Every rat approaches and attacks the next one, then follows and attacks the
-    other. Each behavior takes 30 timestamps per rat and session.
-    """
-    return dyad_intervals(
-        [
-            (start, stop, session, actor, RATS[(i + step) % len(RATS)], category)
-            for session in SESSIONS
-            for i, actor in enumerate(RATS)
-            for start, stop, step, category in [
-                (0, 29, 1, "approach"),
-                (30, 44, 1, "attack"),
-                (45, 74, 2, "following"),
-                (75, 89, 2, "attack"),
-            ]
-        ]
-    )
+def _copy_tracks_and_annotations(arena: Path, folder: Path) -> None:
+    for name in ("rats.arrow", "observations.arrow"):
+        _ = copyfile(arena / name, folder / name)
 
 
 @pytest.fixture(scope="module")
-def extracted(arena: Path) -> dict[str, object]:
+def landmarks() -> dict[str, object]:
+    """The coordinates that the guides leave open."""
+    names: dict[str, object] = {}
+    exec(_LANDMARKS, names)
+    return {name: names[name] for name in ("corners", "food", "shelter")}
+
+
+@pytest.fixture(scope="module")
+def extracted(arena: Path, landmarks: dict[str, object]) -> dict[str, object]:
     """The names that `extraction_pipeline` defines."""
     with chdir(arena):
-        return _run("extraction_pipeline", dict(_ARENA), left_open=_ARENA)
+        return _run("extraction_pipeline", dict(landmarks), left_open=landmarks)
 
 
 @pytest.fixture(scope="module")
@@ -384,11 +403,14 @@ def several_targets(
 
 
 def test_every_prompt_runs() -> None:
-    """The blocks of prompt ``x`` run in ``test_x_runs``."""
+    """The blocks of prompt ``x`` run in ``test_x_runs``.
+
+    Those of a guide on a script run in `test_import_scripts.py`.
+    """
     not_run = [
         prompt_id
         for prompt_id in prompt_ids()
-        if _blocks(prompt_id) and f"test_{prompt_id}_runs" not in globals()
+        if prompt_id not in SCRIPTS and f"test_{prompt_id}_runs" not in globals()
     ]
     assert not_run == []
 
@@ -441,7 +463,7 @@ def test_a_comment_with_another_value_is_an_error(code: str) -> None:
 
 def test_an_error_names_the_line_of_the_prompt() -> None:
     with pytest.raises(NameError, match="load_my_session") as error:
-        sections = ["A complete script", "Option A"]
+        sections = ["1. ", "Numpy arrays"]
         _ = _run("import_external_tracks", {}, sections=sections)
     assert "load_my_session" in str(extract_tb(error.tb)[-1].line)
 
@@ -451,18 +473,32 @@ def test_feature_config_runs(arena: Path) -> None:
     assert kernel.num_features == 151
 
 
-def test_running_a_kernel_runs(arena: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(arena)
-    rng = np.random.default_rng(0)
-
-    def load_my_pose(_name: str) -> npt.NDArray[np.float64]:
-        return rng.random((_N_TIMESTAMPS, 9, 2))
-
-    names = _run(
-        "running_a_kernel",
-        {**_ARENA, "load_my_pose": load_my_pose},
-        left_open=_ARENA,
+def test_the_landmarks_fit_the_example_files(
+    arena: Path, landmarks: dict[str, object]
+) -> None:
+    rats = Dataset.from_file(arena / "rats.arrow", element_type="individual")
+    tracks = [
+        rats.get(session).get(rat).trajectory.column("keypoints")
+        for session, rat in rats.actors
+    ]
+    assert [track.shape for track in tracks] == [(_N_TIMESTAMPS, 9, 2)] * 6
+    corners, food, shelter = (
+        cast(npt.NDArray[np.float64], landmarks[name]) for name in landmarks
     )
+    inside = np.concatenate(
+        [*(track.reshape(-1, 2) for track in tracks), food, shelter]
+    )
+    assert (corners.min(axis=0) < inside).all()
+    assert (inside < corners.max(axis=0)).all()
+
+
+def test_running_a_kernel_runs(
+    arena: Path, landmarks: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(arena)
+    names = dict(landmarks)
+    exec(_LOAD_MY_POSE, names)
+    names = _run("running_a_kernel", names, left_open=landmarks)
 
     kernel = names["kernel"]
     assert isinstance(kernel, Kernel)
@@ -656,127 +692,144 @@ def test_sampling_runs(extracted: dict[str, object]) -> None:
     assert {0, 1, 2} <= forced
 
 
+def _alternatives(prompt_id: str) -> list[str]:
+    """The sections in the table of a prompt with one row for each kind of file."""
+    text = _prompt_path(prompt_id).read_text(encoding="utf-8")
+    return re.findall(r'^\| .* \| "(.*)" \|$', text, re.MULTILINE)
+
+
+def _script_for(prompt_id: str, section: str) -> str:
+    """The blocks that a reader with one kind of file puts together."""
+    others = [name for name in _alternatives(prompt_id) if name != section]
+    return _joined(_blocks(prompt_id, without=others))
+
+
+def _write_wide_csv(session: str, rats: Sequence[str] = RATS) -> None:
+    """Write one column per coordinate, with empty cells and a further column."""
+    table = wide_table(session, rats)
+    times = pl.Series("time", np.arange(len(table)) / 30)
+    table.insert_column(0, times).write_csv(f"{session}.csv")
+
+
+def _write_nothing(_session: str) -> None:
+    """The poses come from a function."""
+
+
+_TRACK_FILES: dict[str, Callable[[str], None]] = {
+    "Wide CSV": _write_wide_csv,
+    "Numpy arrays": _write_nothing,
+}
+
+
+def test_import_external_tracks_names_the_sections_for_every_kind_of_file() -> None:
+    assert _alternatives("import_external_tracks") == list(_TRACK_FILES)
+
+
+@pytest.mark.parametrize("section", _TRACK_FILES)
 def test_import_external_tracks_runs(
+    section: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    for session in SESSIONS:
+        _TRACK_FILES[section](session)
+
+    def load_my_session(session: str) -> dict[str, npt.NDArray[np.float64]]:
+        return {rat: detected_poses(session, rat) for rat in RATS}
+
+    names: dict[str, object] = {"load_my_session": load_my_session}
+    exec(_script_for("import_external_tracks", section), names)
+
+    check_tracks("rats.arrow", {(s, r) for s in SESSIONS for r in RATS})
+    # both directions of three pairs, two of them with `rat_a`
+    dataset = names["dataset"]
+    assert isinstance(dataset, Dataset)
+    assert dataset.num_samples == len(SESSIONS) * 2 * (118 + 118 + 120)
+
+
+def test_tracks_of_a_single_rat(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    n_timestamps, missing = 60, [0, 3, 4, 5]
-    poses = {
-        rat: np.random.default_rng(seed).random((n_timestamps, 9, 2))
-        for seed, rat in enumerate(RATS)
+    _write_wide_csv("session_01", ["rat_b"])
+    edits = {
+        'RATS = ["rat_a", "rat_b", "rat_c"]': 'RATS = ["rat_b"]',
+        'SESSIONS = ["session_01", "session_02"]': 'SESSIONS = ["session_01"]',
+        'element_type="dyad"': _prose_code("import_external_tracks", "element_type="),
     }
-    # the coordinates of the last rat are whole numbers without a gap
-    poses["rat_c"] = np.round(100 * poses["rat_c"])
-    for rat in ("rat_a", "rat_b"):
-        poses[rat][missing, 2] = np.nan
-
-    def load_my_session(_name: str) -> dict[str, npt.NDArray[np.float64]]:
-        return poses
-
-    names = _run("import_external_tracks", {}, sections=["A complete script"])
-    names["load_my_session"] = load_my_session
-    # Option B reads the poses of Option A from tables, with NaN and with empty cells
-    keypoints = cast(list[str], names["KEYPOINTS"])
-    table = pl.DataFrame(
-        {
-            f"{rat}_{keypoint}_{axis}": pose[:, k, a]
-            for rat, pose in poses.items()
-            for k, keypoint in enumerate(keypoints)
-            for a, axis in enumerate("xy")
-        }
-    ).with_columns(cs.starts_with("rat_c").cast(pl.Int64))
-    for session, written in zip(SESSIONS, (table, table.fill_nan(None)), strict=True):
-        written.write_csv(Path(f"{session}.csv"))
-        _write_deeplabcut_csv(Path(f"{session}_deeplabcut.csv"), table)
-
-    def run(*sections: str) -> dict[str, object]:
-        return _run("import_external_tracks", dict(names), sections=sections)
-
-    from_arrays, from_table = (
-        cast(_Tracks, run(option, "Interpolation of missing keypoints")["tracks"])
-        for option in ("Option A", "Option B")
-    )
-    ids = [(session, rat) for session in SESSIONS for rat in RATS]
-    assert [track[:2] for track in from_table] == ids
-    assert [track[:2] for track in from_arrays] == ids
-    for (*_, times, pose), (*_, table_times, table_pose) in zip(
-        from_arrays, from_table, strict=True
-    ):
-        assert np.isfinite(pose).all()
-        np.testing.assert_array_equal(times, np.arange(n_timestamps))
-        np.testing.assert_array_equal(table_times, times)
-        np.testing.assert_allclose(table_pose, pose)
-
-    # the tables of DeepLabCut have the same coordinates, a likelihood for each
-    # keypoint, and the number of the row
-    from_deeplabcut = cast(
-        dict[str, pl.DataFrame], run("CSV files of DeepLabCut")["tables"]
-    )
-    assert list(from_deeplabcut) == SESSIONS
-    for frame in from_deeplabcut.values():
-        assert frame["row"].to_list() == list(range(n_timestamps))
-        assert "rat_a_snout_likelihood" in frame.columns
-        np.testing.assert_allclose(
-            frame.select(table.columns).to_numpy(), table.to_numpy()
-        )
-
-    dataset = _run("import_external_tracks", dict(names))["dataset"]
+    names: dict[str, object] = {}
+    exec(_replaced(_script_for("import_external_tracks", "Wide CSV"), edits), names)
+    dataset = names["dataset"]
     assert isinstance(dataset, Dataset)
-    assert dataset.num_samples == 12 * n_timestamps
-
-    # without the interpolation, timestamps with a missing keypoint are left out
-    _ = run("Option B", "Rows with missing", "Schema", "Columns", "File and dataset")
-    stored = DataStore.from_file("rats.arrow").column("timestamp")
-    every = np.arange(n_timestamps)
-    observed = np.setdiff1d(every, missing)
-    np.testing.assert_array_equal(
-        stored, np.tile(np.concatenate([observed, observed, every]), len(SESSIONS))
+    assert dataset.actors == {("session_01", "rat_b")}
+    track = dataset.get("session_01").get("rat_b").trajectory
+    np.testing.assert_allclose(
+        track.column("keypoints")[:, :8], invented_poses("session_01", "rat_b")[:, :8]
     )
 
 
-def _write_deeplabcut_csv(path: Path, table: pl.DataFrame) -> None:
-    """Write ``rat_a_snout_x`` columns in the layout of a project with several animals.
+def test_sessions_with_different_rats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_wide_csv("session_01", ["rat_a", "rat_b"])
+    _write_wide_csv("session_02", ["rat_b", "rat_c"])
+    names: dict[str, object] = {}
+    exec(_prose_code("import_external_tracks", "IN_SESSION = "), names)
+    script = _script_for("import_external_tracks", "Wide CSV")
+    exec(
+        _replaced(script, {"for rat in RATS:": "for rat in IN_SESSION[session]:"}),
+        names,
+    )
+    dataset = names["dataset"]
+    assert isinstance(dataset, Dataset)
+    assert dataset.actors == {
+        ("session_01", "rat_a"),
+        ("session_01", "rat_b"),
+        ("session_02", "rat_b"),
+        ("session_02", "rat_c"),
+    }
 
-    The file has four rows of names. The first column has the names of these rows,
-    and then the row numbers. A missing value is an empty cell.
-    """
-    header = [["scorer"], ["individuals"], ["bodyparts"], ["coords"]]
-    columns = [pl.Series(range(table.height))]
-    for name in table.columns:
-        rat, keypoint, axis = name[:5], name[6:-2], name[-1]
-        columns.append(table[name].fill_nan(None))
-        for row, label in zip(header, ("DLC", rat, keypoint, axis), strict=True):
-            row.append(label)
-        if axis == "y":
-            columns.append(pl.Series([0.9] * table.height))
-            for row, label in zip(
-                header, ("DLC", rat, keypoint, "likelihood"), strict=True
-            ):
-                row.append(label)
-    lines = [
-        ",".join("" if value is None else str(value) for value in row)
-        for row in [*header, *zip(*columns, strict=True)]
+
+def test_rows_with_missing_keypoints_can_be_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    for session in SESSIONS:
+        _write_wide_csv(session)
+    script = _script_for("import_external_tracks", "Wide CSV")
+    exec(_replaced(script, {".any(axis=(1, 2))": ".all(axis=(1, 2))"}), {})
+    observed = [
+        np.setdiff1d(np.arange(_N_TIMESTAMPS), [0, 1, 50, 51, 52]),
+        np.arange(110, _N_TIMESTAMPS),
+        np.arange(_N_TIMESTAMPS),
     ]
-    _ = path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    np.testing.assert_array_equal(
+        DataStore.from_file("rats.arrow").column("timestamp"),
+        np.tile(np.concatenate(observed), len(SESSIONS)),
+    )
 
 
 def test_a_track_with_missing_rows_is_filled_at_its_times(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    names = _run("import_external_tracks", {}, sections=["1. "])
+    # another number of keypoints than in the example
+    names["KEYPOINTS"] = cast(list[str], names["KEYPOINTS"])[:4]
     # every coordinate is its timestamp, and the rows 2 and 3 are missing
     times = np.array([0.0, 1.0, 4.0, 5.0])
-    pose = np.broadcast_to(times[:, None, None], (4, 9, 2)).copy()
+    pose = np.broadcast_to(times[:, None, None], (4, 4, 2)).copy()
     pose[1, 3] = np.nan
+    names["np"] = np
+    names["tracks"] = [("session_01", rat, times, pose.copy()) for rat in RATS]
     _ = _run(
         "import_external_tracks",
-        {"np": np, "tracks": [("session_01", rat, times, pose.copy()) for rat in RATS]},
+        names,
         sections=[
-            "A complete script",
-            "Interpolation of missing keypoints",
-            "Schema",
-            "Columns",
-            "File and dataset",
+            "3. ",
+            "4. ",
+            "5. ",
+            "6. ",
         ],
     )
     stored = DataStore.from_file("rats.arrow")
@@ -792,6 +845,7 @@ def test_import_annotations_runs(
     rats: Dataset, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    write_files(tmp_path)
     names = _run("import_annotations", {"tracked": rats})
 
     both, partly_scored = names["both"], names["partly_scored"]
@@ -833,21 +887,33 @@ def test_import_annotations_runs(
         _ = rats.with_annotations(approach_only, category_config=both.category_configs)
 
 
-@pytest.mark.usefixtures("rats")
-def test_importing_seconds_rounds_them_to_timestamps(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    sections = ["Ids and categories", "Bounds in seconds", "Table of intervals"]
-    names = _run("import_annotations", {}, sections=sections)
-
-    timestep = cast(float, names["timestep_seconds"])
-    seconds = np.array([names["start_seconds"], names["stop_seconds"]])
-    # as in most exports, the times are between two timestamps
-    assert not np.isclose(seconds / timestep, np.round(seconds / timestep)).any()
+def _table_from(*intervals: str) -> QuantizedIntervalTable:
+    """The table of a script that reads its intervals with these blocks."""
+    before = _blocks("import_annotations", "Ids and categories")
+    after = _blocks("import_annotations", "Bounds in seconds", "Table of intervals")
+    names: dict[str, object] = {}
+    exec(_joined([*before, *intervals, *after]), names)
     observations = names["observations"]
     assert isinstance(observations, QuantizedIntervalTable)
-    assert _bounds(observations) == [(30, 44), (45, 90), (60, 105)]
+    return observations
+
+
+def test_intervals_in_seconds_become_timestamps(arena: Path) -> None:
+    table = QuantizedIntervalTable.from_file(arena / "observations.arrow")
+    assert intervals_of(table) == {
+        (start, stop, session, *names)
+        for session in SESSIONS
+        for start, stop, *names in ANNOTATIONS
+    }
+    # the guide shows the first rows of the file
+    text = _prompt_path("import_annotations").read_text(encoding="utf-8")
+    (shown,) = cast(
+        list[str], re.findall(r"^```text\n(session,.*?)^```", text, re.M | re.S)
+    )
+    assert (arena / "scores.csv").read_text(encoding="utf-8").startswith(shown)
+    # as in most exports, the times are between two timestamps
+    seconds = pl.read_csv(arena / "scores.csv").select("start", "stop").to_numpy()
+    assert not np.isclose(30 * seconds, np.round(30 * seconds)).any()
 
 
 @pytest.mark.usefixtures("rats")
@@ -859,9 +925,57 @@ def test_the_guides_on_annotations_write_the_same_file(
     _ = _run("cleaning_annotations", {})
     cleaned = file.read_bytes()
     file.unlink()
-    sections = ["Ids and categories", "Bounds in timestamps", "Table of intervals"]
-    _ = _run("import_annotations", {}, sections=sections)
+    rows = [
+        ["session", "actor", "recipient", "behavior", "start", "stop"],
+        ["session_01", "rat_a", "rat_b", "approach", "1.01", "1.51"],
+        ["session_01", "rat_a", "rat_b", "attack", "1.51", "3.04"],
+        ["session_01", "rat_b", "rat_c", "approach", "1.99", "3.52"],
+    ]
+    write_lines(Path("scores.csv"), rows)
+    _ = _table_from(*_blocks("import_annotations", "Intervals from a CSV"))
     assert file.read_bytes() == cleaned
+
+
+@pytest.mark.usefixtures("rats")
+def test_a_stop_just_before_the_next_start_is_exclusive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    # the times of BORIS, with a point event at the end
+    rows = [
+        ["session", "actor", "recipient", "behavior", "start", "stop"],
+        ["session_01", "rat_a", "rat_b", "approach", "1.01", "1.509"],
+        ["session_01", "rat_a", "rat_b", "attack", "1.51", "3.02"],
+        ["session_01", "rat_b", "rat_c", "attack", "2.0", "2.0"],
+    ]
+    write_lines(Path("scores.csv"), rows)
+    table = _table_from(*_blocks("import_annotations", "Intervals from a CSV"))
+    assert intervals_of(table) == {
+        (30, 44, "session_01", "rat_a", "rat_b", "approach"),
+        (45, 90, "session_01", "rat_a", "rat_b", "attack"),
+        (60, 60, "session_01", "rat_b", "rat_c", "attack"),
+    }
+
+
+@pytest.mark.usefixtures("rats")
+def test_bounds_in_timestamps_are_not_divided(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (bounds,) = _blocks("import_annotations", "Bounds in seconds")
+    division = "\n".join(bounds.strip("\n").splitlines()[:3])
+    code = _prose_code("import_annotations", "starts, stops = ")
+    names: dict[str, object] = {
+        "np": np,
+        "table": pl.DataFrame({"start": [30, 45, 60], "stop": [45, 91, 60]}),
+    }
+    exec(_replaced(bounds, {division: code}), names)
+    np.testing.assert_array_equal(
+        cast(npt.NDArray[np.int64], names["starts"]), [30, 45, 60]
+    )
+    np.testing.assert_array_equal(
+        cast(npt.NDArray[np.int64], names["stops"]), [44, 90, 60]
+    )
 
 
 def test_cleaning_annotations_runs(
@@ -969,8 +1083,7 @@ def reviewed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> dict[str, object]:
     """The names that `reviewing_observations` defines, with its files in the folder."""
-    for name in ("rats.arrow", "observations.arrow"):
-        _ = copyfile(arena / name, tmp_path / name)
+    _copy_tracks_and_annotations(arena, tmp_path)
     for name in ("videos", "static"):
         (tmp_path / name).mkdir()
     _ = (tmp_path / "static" / "review.js").write_text("")
@@ -1317,9 +1430,8 @@ def test_folds_of_several_targets_can_lack_a_rare_contact(
         _ = without.fit(classifier, actor_keypoint_extractor(), sampling_fn)
 
 
-# A kernel and landmarks like those of `extraction_pipeline`, with fewer features.
-_KERNEL_AND_LANDMARKS = """
-import numpy as np
+# A kernel like that of `extraction_pipeline`, with fewer features.
+_KERNEL = """
 from vassi.postural_features import concatenate
 from vassi.postural_features.common import distance
 from vassi.postural_features.expressions.static import StaticPoint
@@ -1332,9 +1444,6 @@ landmarks = [
 ]
 to_recipient = distance(actor, Point("recipient", 9), cross=False).flatten()
 kernel = concatenate([actor.flatten(), to_recipient, *landmarks]).compile()
-corners = np.array([[0.0, 0.0], [9.0, 0.0], [9.0, 9.0], [0.0, 9.0]])
-food = np.array([[2.0, 3.0]])
-shelter = np.array([[7.0, 3.0]])
 """
 
 
@@ -1353,7 +1462,8 @@ def _parts_before_a_search() -> str:
     dataset, annotated, _ = _blocks("extraction_pipeline", "1. ", "5. ")
     return _joined(
         [
-            _KERNEL_AND_LANDMARKS,
+            _KERNEL,
+            _LANDMARKS,
             _definitions("extraction_pipeline", "build_arena_extractor"),
             dataset,
             annotated,
@@ -1386,18 +1496,6 @@ def search_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Change to an empty folder for a script and its files."""
     monkeypatch.chdir(tmp_path)
     return tmp_path
-
-
-def _write_rats_that_move(folder: Path) -> None:
-    """Write tracks and annotations. One keypoint of a rat moves in each behavior."""
-    observations = _observations()
-    observations.to_file(folder / "observations.arrow")
-    signals = np.zeros((len(SESSIONS) * len(RATS), _N_TIMESTAMPS, len(ETHOGRAM)))
-    for (start, stop), code in zip(
-        _bounds(observations), observations.column("category"), strict=True
-    ):
-        signals[:, start : stop + 1, code] = 5
-    write_rats(folder / "rats.arrow", _N_TIMESTAMPS, signals=signals)
 
 
 def _run_script(script: str) -> dict[str, object]:
@@ -1437,8 +1535,8 @@ def _check_search(
     assert final.actors == test.actors
 
 
-def test_searching_for_settings_runs(search_folder: Path) -> None:
-    _write_rats_that_move(search_folder)
+def test_searching_for_settings_runs(arena: Path, search_folder: Path) -> None:
+    _copy_tracks_and_annotations(arena, search_folder)
     before = _parts_before_a_search()
     script = _joined([before, _search_steps(1, 2, 3, 4, 5, 6)])
     script = _replaced(script, _SMALL_FOREST)
@@ -1544,8 +1642,10 @@ def test_a_search_uses_every_setting(sections: tuple[str, ...]) -> None:
     assert read >= {"params_classifier", "balance_sample_weights", *added}
 
 
-def test_a_search_with_several_worker_processes_runs(search_folder: Path) -> None:
-    _write_rats_that_move(search_folder)
+def test_a_search_with_several_worker_processes_runs(
+    arena: Path, search_folder: Path
+) -> None:
+    _copy_tracks_and_annotations(arena, search_folder)
     (loading_function,) = _blocks("searching_for_settings", "Several worker processes")
     guard, workers = (
         _prose_code("searching_for_settings", start) for start in ("if ", "n_jobs=2")
@@ -1592,7 +1692,8 @@ def test_searching_for_settings_of_several_targets_runs(
     settings, *functions = _blocks("searching_for_settings", "Several targets")
     script = _joined(
         [
-            _KERNEL_AND_LANDMARKS,
+            _KERNEL,
+            _LANDMARKS,
             _definitions("extraction_pipeline", "build_arena_extractor"),
             _definitions("training_a_classifier", "by_animal"),
             *_blocks("several_targets", "1. "),

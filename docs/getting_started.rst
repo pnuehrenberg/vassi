@@ -50,9 +50,9 @@ Annotations
 
 Annotations are a table of intervals, each with a category. In this dataset, a column of
 the tracks contains the category of every timestamp, and ``extract_observations``
-converts it to intervals. :doc:`guides/import_annotations` shows how to read them from
-BORIS or a CSV file. :class:`~vassi.containers.CategoryConfig` names the categories and
-the background.
+converts it to intervals. :doc:`guides/import_annotations` shows how to read them from a
+CSV file, and :doc:`guides/import_boris` how to read the events of BORIS.
+:class:`~vassi.containers.CategoryConfig` names the categories and the background.
 
 .. code-block:: python
 

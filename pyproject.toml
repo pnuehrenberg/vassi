@@ -69,6 +69,7 @@ dev = [
     # this package, and the tests run without MPI there.
     "mpi4py>=4.1.1,<5; sys_platform != 'win32'",
     "openmpi>=5.0.11; sys_platform != 'win32'",
+    "h5py>=3.12", # writes files like those of SLEAP in the tests of the guides
     "httpx>=0.27", # for the test client of fastapi
     "playwright>=1.48",
     # builds the page of vassi.review
@@ -125,10 +126,11 @@ microsoft-python-type-stubs = { git = "https://github.com/microsoft/python-type-
 
 [tool.pytest.ini_options]
 testpaths = ["python/tests", "tooling/stubs_to_runtime/tests"]
+pythonpath = ["docs", "scripts"] # the example files of the guides, and the scripts
 
 [tool.basedpyright]
-include = ["python", "tooling", "examples/example_data"]
-extraPaths = ["python", "tooling/stubs_to_runtime/src"]
+include = ["python", "tooling", "scripts", "examples/example_data"]
+extraPaths = ["python", "docs", "tooling/stubs_to_runtime/src"]
 venvPath = "."
 venv = ".venv"
 typeCheckingMode = "all"
@@ -141,6 +143,10 @@ reportUnknownLambdaType = false
 reportUnknownMemberType = false
 reportUnknownParameterType = false
 reportUnknownVariableType = false
+# A script compares the values at its top, which readers change.
+executionEnvironments = [
+    { root = "scripts", reportUnnecessaryComparison = false, reportUnreachable = false },
+]
 
 [tool.ruff]
 src = ["python", "tooling/stubs_to_runtime/src"]

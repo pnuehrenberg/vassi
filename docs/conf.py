@@ -4,6 +4,7 @@ import ast
 import inspect
 import os
 import re
+import sys
 from functools import lru_cache
 from importlib import import_module
 from pathlib import Path
@@ -753,13 +754,34 @@ def _resolve_as_another_kind(
     return None
 
 
+def _write_example_files(app: Sphinx) -> None:
+    """Add the example files of the guides to the pages, for the download."""
+    sys.path.append(str(Path(__file__).parent))
+    from example_rats import write_archive
+
+    write_archive(Path(app.outdir) / "_static" / "example_rats.zip")
+
+
+# The paragraph of a guide that links to a file in `scripts/`
+_LINK_TO_A_SCRIPT = re.compile(
+    r"^.*\]\(https://raw\.githubusercontent\.com/\S+/(scripts/\w+\.py)\).*\n(?:.+\n)*",
+    re.MULTILINE,
+)
+
+
 def _show_site_view(_app: Sphinx, docname: str, source: list[str]) -> None:
-    """Leave out the parts of a guide that only ``vassi document`` prints."""
+    """Turn the text of a guide into that of its page.
+
+    The page leaves out the parts that only ``vassi document`` prints. It shows the code
+    of a script below the link to it.
+    """
     # imported here: loading this file has to work without the compiled extension
     from vassi._document.views import site_view
 
     if docname.startswith("guides/"):
-        source[0] = site_view(source[0])
+        source[0] = _LINK_TO_A_SCRIPT.sub(
+            r"\g<0>\n```{literalinclude} /../\1\n```\n", site_view(source[0])
+        )
 
 
 def _describe_guide(app: Sphinx, doctree: nodes.document) -> None:
@@ -823,6 +845,7 @@ def _keep_separators_in_markdown(
 
 def setup(app: Sphinx) -> dict[str, object]:
     _ = app.connect("builder-inited", _seed_reexported_attribute_docs)
+    _ = app.connect("builder-inited", _write_example_files)
     _ = app.connect("source-read", _show_site_view)
     _ = app.connect("html-page-context", _render_snippets)
     _ = app.connect("autodoc-process-docstring", _process_docstring)

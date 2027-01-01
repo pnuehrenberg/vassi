@@ -12,9 +12,11 @@ from os.path import splitdrive
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit
+from zipfile import ZipFile
 
 import pytest
 from docutils.core import publish_doctree
+from example_rats import write_files
 
 from tests._docs_source import (
     DOCS_SOURCE,
@@ -24,7 +26,8 @@ from tests._docs_source import (
     Site,
     build_site,
 )
-from tests._paths import REPO
+from tests._paths import REPO, SCRIPTS
+from vassi._document import document
 from vassi._document.taskmap import prompt_ids, prompts_dir
 from vassi._document.views import agent_view, site_view
 
@@ -78,6 +81,47 @@ def test_every_link_leads_to_a_page(site: Site) -> None:
             ):
                 broken.add((name, link))
     assert not broken
+
+
+def test_the_example_files_of_the_guides_can_be_downloaded(
+    site: Site, tmp_path: Path
+) -> None:
+    archive = site.root / "_static" / "example_rats.zip"
+    assert archive.stat().st_size < 1_000_000
+    write_files(tmp_path)
+    with ZipFile(archive) as files:
+        assert {name: files.read(name) for name in files.namelist()} == {
+            path.name: path.read_bytes() for path in tmp_path.iterdir()
+        }
+    # `vassi document` prints the guides, and their links need the whole address
+    for name in ("import_external_tracks", "import_annotations"):
+        text = (prompts_dir() / f"{name}.md").read_text(encoding="utf-8")
+        links = re.findall(r"\]\(https://vassi\.readthedocs\.io/en/latest/(.*)\)", text)
+        assert links == [archive.relative_to(site.root).as_posix()]
+
+
+@pytest.mark.parametrize("name", SCRIPTS)
+def test_a_guide_leads_to_its_script(name: str, site: Site) -> None:
+    code = SCRIPTS[name].read_text(encoding="utf-8")
+    assert f"https://vassi.readthedocs.io/en/latest/guides/{name}.html" in code
+    page = Page(site.root / "guides" / f"{name}.html")
+    # a reader needs the script, and each script that it imports
+    paths = [SCRIPTS[name].with_stem(stem) for stem in _imported_scripts(code)]
+    for path in (SCRIPTS[name], *paths):
+        # the page shows the code, and `vassi document` prints the address
+        assert " ".join(path.read_text(encoding="utf-8").split()) in page.text
+        address = f"{_RAW}/{path.relative_to(REPO).as_posix()}"
+        assert address in page.links
+        assert address in document(name)
+    assert "literalinclude" not in document(name)
+
+
+_RAW = "https://raw.githubusercontent.com/pnuehrenberg/vassi/main"
+
+
+def _imported_scripts(code: str) -> list[str]:
+    modules = re.findall(r"^from (\w+) import", code, re.MULTILINE)
+    return [name for name in modules if (REPO / "scripts" / f"{name}.py").is_file()]
 
 
 def test_the_guides_page_lists_every_prompt() -> None:

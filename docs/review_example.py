@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 import av
 import numpy as np
 import skia
-from numpy.typing import NDArray
+from example_rats import HEIGHT, KEYPOINTS, RATS, WIDTH, Interval, Points, simulate
 
 from vassi.columnar_store.dtype import CategoricalDType
 from vassi.columnar_store.store import DataStore
@@ -27,14 +27,6 @@ from vassi.review._tables import label_column
 from vassi.tabular_intervals import QuantizedIntervalTable
 from vassi.trajectory import Schema
 
-Points = NDArray[np.float64]
-Interval = tuple[int, int, str, str, str]
-
-RATS = ["rat_a", "rat_b", "rat_c"]
-KEYPOINTS = [
-    *("snout", "left_ear", "right_ear", "neck", "left_hip", "right_hip"),
-    *("tail_base", "tail_mid", "tail_tip"),
-]
 SKELETON = [
     (0, 1),
     (0, 2),
@@ -47,8 +39,8 @@ SKELETON = [
     (6, 7),
     (7, 8),
 ]
-WIDTH, HEIGHT, RATE, FRAMES = 640, 480, 25, 1000
-# Start, stop, actor, recipient and behavior. The rats move according to this table.
+RATE, FRAMES = 25, 1000
+# The rats move according to this table.
 ANNOTATIONS: list[Interval] = [
     (60, 139, "rat_a", "rat_b", "approach"),
     (140, 289, "rat_a", "rat_b", "following"),
@@ -75,100 +67,7 @@ PREDICTIONS: list[Interval] = [
     (881, 907, "rat_a", "rat_c", "attack"),
 ]
 PROBABILITIES = [0.93, 0.88, 0.71, 0.95, 0.9, 0.52, 0.81, 0.86, 0.97, 0.55, 0.89]
-# Speed in pixels per second and distance to the recipient in pixels.
-MOVEMENT = {
-    "approach": (80.0, 95.0),
-    "following": (105.0, 90.0),
-    "attack": (190.0, 48.0),
-}
-ROAMING_SPEED, FLEEING_SPEED = 45.0, 100.0
-# Lengths of the parts of a rat in pixels: neck to tail base, and the two halves of the
-# tail.
-LINKS = (50.0, 30.0, 30.0)
 FUR = {"rat_a": "#F2EEE6", "rat_b": "#8A6B4F", "rat_c": "#4A4A50"}
-
-
-def unit(angle: float) -> Points:
-    """Direction of an angle."""
-    return np.array([np.cos(angle), np.sin(angle)])
-
-
-class Rat:
-    """A rat.
-
-    Its head turns toward a goal, and its body follows the neck like a chain.
-    """
-
-    def __init__(self, neck: Points, heading: float) -> None:
-        self.heading: float = heading
-        self.speed: float = 0.0
-        self.goal: Points = neck
-        self.chain: list[Points] = [neck]
-        for link in LINKS:
-            self.chain.append(self.chain[-1] - link * unit(heading))
-
-    def move(self, goal: Points, speed: float) -> None:
-        """Move for one frame. The speed and the direction change gradually."""
-        offset = goal - self.chain[0]
-        turn = np.arctan2(offset[1], offset[0]) - self.heading
-        turn = (turn + np.pi) % (2 * np.pi) - np.pi
-        self.speed += 0.15 * (speed - self.speed)
-        limit = 0.02 + 0.001 * self.speed
-        self.heading += float(np.clip(0.2 * turn, -limit, limit))
-        self.chain[0] = self.chain[0] + self.speed / RATE * unit(self.heading)
-        for index, link in enumerate(LINKS, start=1):
-            offset = self.chain[index] - self.chain[index - 1]
-            self.chain[index] = self.chain[index - 1] + link * offset / np.linalg.norm(
-                offset
-            )
-
-    def keypoints(self) -> Points:
-        """Positions in the order of ``KEYPOINTS``."""
-        neck, tail_base, tail_mid, tail_tip = self.chain
-        head, body = unit(self.heading), (neck - tail_base) / LINKS[0]
-        head_side, body_side = (np.array([-y, x]) for x, y in (head, body))
-        ears, hips = neck + 9 * head, tail_base + 14 * body
-        return np.array(
-            [
-                neck + 28 * head,
-                *(ears - 9 * head_side, ears + 9 * head_side),
-                neck,
-                *(hips - 14 * body_side, hips + 14 * body_side),
-                *(tail_base, tail_mid, tail_tip),
-            ]
-        )
-
-
-def simulate() -> Points:
-    """Keypoints of all rats in the shape ``(rats, frames, keypoints, 2)``."""
-    random = np.random.default_rng(3)
-    low, high = np.array([90.0, 90.0]), np.array([WIDTH - 90.0, HEIGHT - 90.0])
-    starts = np.array([[130.0, 360.0], [430.0, 130.0], [520.0, 370.0]])
-    rats = {
-        rat: Rat(starts[i], random.uniform(-np.pi, np.pi)) for i, rat in enumerate(RATS)
-    }
-    keypoints = np.empty((len(RATS), FRAMES, len(KEYPOINTS), 2))
-    for frame in range(FRAMES):
-        active = [row for row in ANNOTATIONS if row[0] <= frame <= row[1]]
-        for index, (name, rat) in enumerate(rats.items()):
-            if np.linalg.norm(rat.goal - rat.chain[0]) < 40:
-                rat.goal = random.uniform(low, high)
-            goal, speed = rat.goal, ROAMING_SPEED
-            for _, _, actor, recipient, behavior in active:
-                if name == recipient:
-                    speed = FLEEING_SPEED if behavior != "approach" else 12.0
-                if name == actor:
-                    fastest, distance = MOVEMENT[behavior]
-                    # The end of the approach and the attack is the body of the other
-                    # rat.
-                    goal = (rats[recipient].chain[0] + rats[recipient].chain[1]) / 2
-                    gap = float(np.linalg.norm(goal - rat.chain[0]))
-                    speed = fastest * float(
-                        np.clip((gap - distance) / 30 + 0.5, 0.05, 1)
-                    )
-            rat.move(goal, speed)
-            keypoints[index, frame] = rat.keypoints()
-    return keypoints + random.normal(0, 0.4, keypoints.shape)
 
 
 def write_tracks(path: Path, keypoints: Points) -> None:
@@ -319,7 +218,7 @@ def save_answers(project: Project, folder: Path) -> None:
 def write_example(folder: Path) -> None:
     """Write the script of the page and its data."""
     rmtree(folder, ignore_errors=True)
-    keypoints = simulate()
+    keypoints = simulate(ANNOTATIONS, FRAMES, rate=RATE, seed=3)
     predictions = interval_table(PREDICTIONS)
     predictions = predictions.with_column("probability", np.array(PROBABILITIES))
     with TemporaryDirectory() as temporary:

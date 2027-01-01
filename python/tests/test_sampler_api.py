@@ -16,8 +16,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from example_rats import RATS, SESSIONS
 
-from tests._rats_fixtures import ETHOGRAM, RATS, SESSIONS, dyad_intervals, write_rats
+from tests._rats_fixtures import ETHOGRAM, dyad_intervals, write_rats
 from vassi.containers import CategoryConfig
 from vassi.containers.dataset import AnnotatedDataset, Dataset
 from vassi.containers.sampling import Sampler

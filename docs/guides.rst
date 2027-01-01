@@ -1,5 +1,5 @@
 .. meta::
-   :description: Twelve guides, from tracking data to scored predictions.
+   :description: Fifteen guides, from tracking data to scored predictions.
 
 Guides
 ======
@@ -9,22 +9,79 @@ you have to make first, shows a complete script and explains its parts, and desc
 mistakes to avoid. For a shorter introduction, read :doc:`getting_started`.
 
 Use the guides in the order below. Their example is an arena with three rats. Each guide
-names the files and variables that it takes from the ones before it. The files of the
-rats are not part of the package. Put your own files in their place.
+names the files and variables that it takes from the ones before it. Put your own files in
+the place of those of the rats, or try the guides with the example files first.
+
+Example files
+-------------
+
+Download `example_rats.zip <_static/example_rats.zip>`__ and unpack it into an empty folder.
+Write the scripts of the guides in this folder. It contains four files:
+
+``session_01.csv`` and ``session_02.csv``
+   The tracks of the three rats in two sessions. In
+   :doc:`guides/import_external_tracks`, use the section "Wide CSV".
+``scores.csv``
+   The annotations of both sessions. In :doc:`guides/import_annotations`, use the section
+   "Intervals from a CSV".
+``session_03.csv``
+   The tracks of a session without annotations, which
+   :doc:`guides/training_a_classifier` uses as a new recording.
+
+The data are invented. A script moves the rats by simple rules, and each session has only
+120 timestamps. The scores of a classifier on these data do not mean anything.
+
+The files are not in the form of SLEAP, DeepLabCut or BORIS. Leave out the guides on these
+tools, and start with :doc:`guides/import_external_tracks`. Two other guides need more
+data. :doc:`guides/reviewing_observations` needs the videos of the sessions, and
+:doc:`guides/several_targets` needs annotations of a second behavior that can occur at the
+same time.
+
+Some guides leave out the landmarks of the arena. In the example, they are at these
+positions, in pixels. Write these lines in the place of the three lines with ``...``:
+
+.. code-block:: python
+
+   import numpy as np
+
+   corners = np.asarray([[0, 0], [640, 0], [640, 480], [0, 480]], dtype=np.float64)
+   food = np.asarray([[580, 60]], dtype=np.float64)
+   shelter = np.asarray([[85, 70]], dtype=np.float64)
+
+:doc:`guides/running_a_kernel` calls a function ``load_my_pose``. This one returns the
+poses of a rat in the first session, from the file ``rats.arrow``:
+
+.. code-block:: python
+
+   from vassi.containers.dataset import Dataset
+
+   individuals = Dataset.from_file("rats.arrow", element_type="individual")
+
+
+   def load_my_pose(name):
+       return individuals.get("session_01").get(name).trajectory.column("keypoints")
 
 Data import
 -----------
 
+:doc:`guides/import_sleap`
+   Write the tracks of SLEAP to the file ``rats.arrow``, and build a dataset from it. You
+   need the exported files, and two scripts that the guide links to.
+:doc:`guides/import_deeplabcut`
+   Do the same with the tracks of DeepLabCut.
 :doc:`guides/import_external_tracks`
-   Read tracks from SLEAP, DeepLabCut or another tool, and write them to the file
-   ``rats.arrow``. You need the tracks as numpy arrays or CSV files.
+   Write the tracks of any other tool to ``rats.arrow``. You need them as CSV files or as
+   numpy arrays.
+:doc:`guides/import_boris`
+   Write the events of BORIS to the file ``observations.arrow``, and attach them to the
+   tracks. You need ``rats.arrow``, the exported file, and a script that the guide links to.
 :doc:`guides/cleaning_annotations`
    Remove duplicates, resolve disagreements and join short pieces in a table of scored
    intervals. You can leave this guide out if your table does not have such problems.
 :doc:`guides/import_annotations`
-   Attach annotated behavior to the tracks, and write the intervals to the file
+   Attach annotated behavior from any other source to the tracks, and write the intervals to
    ``observations.arrow``. You need ``rats.arrow`` and a table of intervals. The table can
-   be the one from the guide before, or come from BORIS or a CSV file.
+   be a CSV file or the result of the guide before.
 
 Features of movement and posture
 --------------------------------
@@ -93,7 +150,10 @@ the chat. With ``--clipboard``, the command copies its output instead of printin
 .. toctree::
    :hidden:
 
+   guides/import_sleap
+   guides/import_deeplabcut
    guides/import_external_tracks
+   guides/import_boris
    guides/cleaning_annotations
    guides/import_annotations
    guides/feature_config

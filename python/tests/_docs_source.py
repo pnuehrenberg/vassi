@@ -89,7 +89,8 @@ def build_site() -> Site:
         site.source,
         ignore=shutil.ignore_patterns("_build"),
     )
-    (Path(folder.name) / "python").symlink_to(REPO / "python")
+    for name in ("python", "scripts"):
+        (Path(folder.name) / name).symlink_to(REPO / name)
     wrong = [f":{role}:`{name}`" for role in WRONG_NAMES for name in WRONG_NAMES[role]]
     _ = (site.source / WRONG_NAMES_PAGE).write_text(
         "\n\n".join([":orphan:", "Wrong names\n===========", *wrong, ""])

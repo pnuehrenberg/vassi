@@ -17,7 +17,7 @@ Open the file for your task before the first change. The links do not load the f
 | [rules/python.md](rules/python.md) | Python code or Python tests |
 | [rules/docstrings.md](rules/docstrings.md) | a stub or a docstring |
 | [rules/review.md](rules/review.md) | `python/vassi/review/` or `frontend/` |
-| [rules/guides.md](rules/guides.md) | a guide, a page in `docs/`, a notebook in `examples/` or a README |
+| [rules/guides.md](rules/guides.md) | a guide, a script in `scripts/`, a page in `docs/`, a notebook in `examples/` or a README |
 
 ## Layout
 
@@ -29,6 +29,7 @@ Open the file for your task before the first change. The links do not load the f
 | `python/tests/` | the Python tests, with a folder for each crate that has bindings |
 | `docs/` | the documentation. `docs/guides` is a link to `python/vassi/_document/prompts` |
 | `examples/` | notebooks with public datasets. `docs/examples` is a link to this folder |
+| `scripts/` | scripts that convert the files of other tools for vassi. The package does not contain them |
 | `tooling/stubs_to_runtime/` | the generator of the signatures and docstrings |
 
 | Crate | Contents | Uses |

@@ -6,11 +6,14 @@ test modules import via ``from tests._rats_fixtures import ...``.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import numpy.typing as npt
+import polars as pl
+from example_rats import KEYPOINTS, RATS, SESSIONS
 
 from vassi.columnar_store.dtype import CategoricalDType
 from vassi.columnar_store.store import Column, ColumnBuffer, DataStore
@@ -22,8 +25,6 @@ from vassi.postural_features.expressions.temporal import Point
 from vassi.tabular_intervals import QuantizedIntervalTable
 from vassi.trajectory import Schema
 
-RATS = ["rat_a", "rat_b", "rat_c"]
-SESSIONS = ["session_01", "session_02"]
 ETHOGRAM = ["background", "approach", "following", "attack"]
 
 _RAT_ID_DTYPE = CategoricalDType(RATS)
@@ -79,6 +80,66 @@ def write_rats(
     store.to_file(path)
 
 
+def invented_poses(session: str, rat: str) -> npt.NDArray[np.float64]:
+    """Poses in the shape ``(120, 9, 2)``. Every coordinate grows by 0.5 per timestamp.
+
+    At timestamp 0, no two coordinates of the rats and sessions are the same.
+    """
+    first = 1000 * SESSIONS.index(session) + 200 * RATS.index(rat)
+    coordinates = first + 10.0 * np.arange(18).reshape(9, 2)
+    return coordinates + 0.5 * np.arange(120)[:, None, None]
+
+
+def detected_poses(session: str, rat: str) -> npt.NDArray[np.float64]:
+    """The invented poses, with NaN where a tool did not detect a keypoint."""
+    poses = invented_poses(session, rat)
+    if rat == "rat_a":
+        poses[[0, 1, 50, 51, 52]] = np.nan
+    if rat == "rat_b":
+        poses[30:34, KEYPOINTS.index("right_ear")] = np.nan
+        poses[:110, KEYPOINTS.index("tail_tip")] = np.nan
+    return poses
+
+
+def wide_table(session: str, rats: Sequence[str] = RATS) -> pl.DataFrame:
+    """The detected poses with a column per coordinate, and null for a missing one."""
+    return pl.DataFrame(
+        {
+            f"{rat}_{keypoint}_{axis}": detected_poses(session, rat)[:, k, a]
+            for rat in rats
+            for k, keypoint in enumerate(KEYPOINTS)
+            for a, axis in enumerate("xy")
+        }
+    ).fill_nan(None)
+
+
+def check_tracks(
+    file: str, tracks: Collection[tuple[str, str]], *, first_frame: int = 0
+) -> None:
+    """Check that ``file`` has these sessions and rats, with the detected poses.
+
+    The missing keypoints are filled. The poses start at the timestamp ``first_frame``.
+    """
+    individuals = Dataset.from_file(file, element_type="individual")
+    assert individuals.actors == set(tracks)
+    for session, rat in tracks:
+        expected = invented_poses(session, rat)
+        if rat == "rat_b":
+            # the first detected value
+            tail_tip = KEYPOINTS.index("tail_tip")
+            expected[:110, tail_tip] = expected[110, tail_tip]
+        # `rat_a` is not detected before the third pose
+        start = 2 if rat == "rat_a" else 0
+        track = individuals.get(session).get(rat).trajectory
+        assert track.start_timestamp == first_frame + start
+        np.testing.assert_allclose(track.column("keypoints"), expected[start:])
+
+
+def write_lines(path: Path, rows: Sequence[Sequence[str]]) -> None:
+    """Write a CSV from the text of its cells."""
+    _ = path.write_text("".join(f"{','.join(row)}\n" for row in rows), "utf-8")
+
+
 def _categorical_column(dtype: CategoricalDType, labels: Sequence[str]) -> Column:
     buffer = ColumnBuffer(dtype, (len(labels),))
     buffer.extend(dtype.encode_array(np.array(labels)))
@@ -102,6 +163,23 @@ def dyad_intervals(
             "category", _categorical_column(CategoricalDType(list(categories)), labels)
         )
     )
+
+
+# An interval as its first and last timestamp and its group, actor, recipient and
+# category.
+type Interval = tuple[int, int, str, str, str, str]
+
+
+def intervals_of(table: QuantizedIntervalTable) -> set[Interval]:
+    """The rows of observations, the opposite of :func:`dyad_intervals`."""
+
+    def labels(name: str) -> list[str]:
+        dtype = cast(CategoricalDType, table.dtype_for(name))
+        return [dtype.decode(int(code)) for code in table.column(name)]
+
+    names = map(labels, ("group", "actor", "recipient", "category"))
+    bounds = (table.start.tolist(), table.stop.tolist())
+    return set(zip(*bounds, *names, strict=True))
 
 
 # Two yes-or-no targets and the sessions scored for each.

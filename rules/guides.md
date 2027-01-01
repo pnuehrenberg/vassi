@@ -45,9 +45,10 @@ guide is too long, shorten its text and keep the limit.
    about an error starts with the name of the exception.
 7. `## Next step` or `## Related`.
 
-The guides use one example, an arena with three rats, and the same file names. A guide names
-the files and variables that it takes from an earlier one. Write the name of another guide as
-`sampling.md`. The page shows it as a link.
+The guides use one example, an arena with three rats, and the same file names.
+`docs/example_rats.py` makes the example files, which `docs/conf.py` adds to the documentation
+and the tests of the guides use. A guide names the files and variables that it takes from an
+earlier one. Write the name of another guide as `sampling.md`. The page shows it as a link.
 
 ## Code
 
@@ -65,6 +66,26 @@ the files and variables that it takes from an earlier one. Write the name of ano
 `python/tests/test_document_prompt_code.py` runs the code of all guides and compares the
 printed values with the comments. `python/tests/test_docs_snippets.py` runs the code of the
 README, of `docs/getting_started.rst` and of the start page.
+
+## Scripts for other tools
+
+A script in `scripts/` reads the files of a tool and writes the file from which vassi builds a
+dataset: the tracks as `rats.arrow`, or the annotations as `observations.arrow`. It does not
+write a CSV or another file in between. Keep code for a certain tool out of the package and
+out of `import_external_tracks.md` and `import_annotations.md`.
+
+- The names that readers change are at the top of a script. Do not write a `main()` or
+  command line options.
+- `write_tracks.py` contains the code that the scripts for tracks have in common. A script for
+  another tool only contains the names, a function that reads one file, and the call. Readers
+  save both files in one folder. Do not repeat this code in a script.
+- Each script `import_<tool>.py` has a guide with the same name. It has the parts above, but
+  the script takes the place of the code, except for the last step, which builds the dataset.
+  Link to the script and to `write_tracks.py` on GitHub, each in a paragraph of its own, and do
+  not repeat their code. `docs/conf.py` shows the code on the page, below the link. Describe
+  the structure of the exported file, because some AI agents cannot open the link.
+- `python/tests/test_import_scripts.py` runs the scripts on small invented files. Check a new
+  script also with real files, which do not belong in the repository.
 
 ## Words
 

@@ -43,10 +43,9 @@ MAX_COMMAND_CHARACTERS = 20_000
 
 # The limit for pulling a worked prompt by its id. It is higher because a prompt is
 # one page that is read as a whole and cannot be split. Seven prompts are longer than
-# the limit for a command. `searching_for_settings` and `import_annotations` are the
-# longest, around 80 characters below this limit. To add prose, cut elsewhere in the
-# same prompt and leave the number. It keeps a prompt within the size of one message
-# that an agent accepts.
+# the limit for a command. `searching_for_settings` is the longest, around 300
+# characters below this limit. To add prose, cut elsewhere in the same prompt and leave
+# the number. It keeps a prompt within the size of one message that an agent accepts.
 MAX_PROMPT_CHARACTERS = 26_000
 
 _BASH_BLOCK = re.compile(r"```bash\n(.*?)```", re.DOTALL)

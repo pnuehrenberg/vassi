@@ -1,16 +1,16 @@
 # Importing external tracking data into vassi's format
 
-Load your tracking data (SLEAP, DeepLabCut, or another tool) into vassi and build
-a dataset of dyads from it.
+Load your tracking data into vassi and build a dataset of dyads from it.
 
 The example uses three rats in an arena, tracked with nine keypoints in two sessions of
-120 timestamps. The other guides continue with these rats. The script builds a store, a
-table with one column each for the pose (the coordinates of all keypoints), the rat, the
-session and the timestamp, and saves it to a file. `vassi.containers.dataset.Dataset`
-reads this file and builds the dyads, the ordered pairs of two rats.
+120 timestamps. The other guides continue with these rats. The script reads one file per
+session and builds a store, a table with one column each for the pose (the coordinates of
+all keypoints), the rat, the session and the timestamp. It saves the store to a file, from
+which `vassi.containers.dataset.Dataset` builds the dyads, the ordered pairs of two rats.
 
-The guide covers poses only. `import_annotations.md` imports behavior annotations. If
-you want to try a kernel on numpy arrays, you do not need a store
+If your tracks are from SLEAP or DeepLabCut, use `import_sleap.md` or `import_deeplabcut.md`
+in place of this guide. Their scripts write the same file. `import_annotations.md` imports
+behavior annotations. If you want to try a kernel on numpy arrays, you do not need a store
 (`running_a_kernel.md`).
 
 <!-- agent-only -->
@@ -56,8 +56,8 @@ full, as the later commands do, before you use it.
 For the next step, which reads the file and builds the containers, pull
 `vassi.containers.dataset.Dataset.from_file`.
 
-Option B reads the CSV with polars. vassi installs it as a dependency (`polars>=1.0`), and
-these pages do not cover it.
+The script reads the CSV files with polars. vassi installs it as a dependency
+(`polars>=1.0`), and these pages do not cover it.
 
 ## The task prompt
 
@@ -95,12 +95,9 @@ error and its data are wrong.
   timestep loads without an error if it divides the times, and adds timestamps between the
   rows. A larger one usually raises an error, because rows would not be used.
   Check whether the export has a row for every timestamp, also before the first detection.
-  The CSV of SLEAP, for example, leaves out the row of an animal at a timestamp where it
-  was not detected.
-- **Missing detections.** Fill poses in which some keypoints are missing, or leave these
-  rows out (see "Missing keypoints and missing timestamps"). If your tool exports a
-  score for each keypoint, you can also set keypoints below a threshold to NaN first.
-  vassi does not have a function for this step.
+- **Missing keypoints.** Fill a keypoint that is missing in a row, or leave these rows out
+  (step 3). If your tool exports a score for each keypoint, you can also set keypoints
+  below a threshold to NaN first. vassi does not have a function for this step.
 
 <!-- agent-only -->
 Cover everything the request asks for.
@@ -110,11 +107,19 @@ timestamps.
 
 ## A complete script
 
-The code blocks run in order as one script. It first collects the poses in the list
-`tracks`, with one entry for each animal and session: the session, the rat, the times of
-the rows, and the poses as a float64 array of the shape `(timestamps, 9, 2)`. Use Option
-A if your poses are numpy arrays, and Option B if they are in a CSV. The steps after it
-fill the missing keypoints and write the file. They are the same for both options.
+The script has six steps, and step 2 depends on your file. Use one of its two sections and
+leave out the other. The remaining blocks run in order as one script.
+
+| Your file | Step 2 |
+|---|---|
+| CSV with a column for each coordinate | "Wide CSV" |
+| Any other file, or numpy arrays | "Numpy arrays" |
+
+### 1. Names of the keypoints, rats and sessions
+
+`KEYPOINTS` and `RATS` are the names in your files, with the keypoints in the order of
+the `Layout`. The order in the files does not matter. Step 2 reads one file for each
+session, such as `session_01.csv`. Rename your files, or change their names in the code.
 
 ```python
 KEYPOINTS = ["snout", "left_ear", "right_ear", "neck", "left_hip", "right_hip",
@@ -123,23 +128,51 @@ RATS = ["rat_a", "rat_b", "rat_c"]
 SESSIONS = ["session_01", "session_02"]
 ```
 
-Both options use the row numbers 0, 1, 2, ... as the times of the rows. This is correct
-only if the export has a row for every timestamp. If it leaves out timestamps, all later
-rows get timestamps that are too small, without an error. In that case, take the times
-from your file, one per row and in ascending order. Assign them to `times` in place of
-`np.arange`, for example `table["time"].to_numpy()` in Option B. Set `with_timestep` to
-their spacing.
+### 2. Tracks from your file
 
-### Option A: poses in numpy arrays
+Both sections collect the poses in the list `tracks`, with one entry for each session and
+rat: the session, the rat, the times of the rows, and the poses as a float64 array of the
+shape `(timestamps, keypoints, 2)`. A missing keypoint is NaN.
 
-Use this option if you have one array of the shape `(timestamps, 9, 2)` per animal, with
-NaN where a keypoint was not detected. The documentation of SLEAP and of DeepLabCut
-describes how to load their output into numpy. In the HDF5 analysis file of SLEAP, the
-array `tracks` has the axes `(tracks, 2, keypoints, timestamps)`, and `tracks[i].T` has
-the right shape for one animal.
+If your sessions do not have the same animals, list those of each session, for example
+`IN_SESSION = {"session_01": ["rat_a", "rat_b"], "session_02": ["rat_b", "rat_c"]}`. In
+the loop, write `IN_SESSION[session]` in place of `RATS`.
 
-`load_my_session` stands for your function. It returns a dict from the ids of the rats
-to their arrays in one session.
+#### Wide CSV (`pl.read_csv`)
+
+Use this section for a CSV with a column for each coordinate of each keypoint
+(`rat_a_snout_x`, `rat_a_snout_y`, ..., `rat_b_snout_x`, ...). polars is installed with
+vassi. The invented
+[example files](https://vassi.readthedocs.io/en/latest/_static/example_rats.zip) have this
+form. Other columns are ignored, and an empty cell becomes NaN.
+
+```python
+import numpy as np
+import polars as pl
+
+tracks = []
+for session in SESSIONS:
+    table = pl.read_csv(f"{session}.csv", infer_schema_length=None)
+    for rat in RATS:
+        x = table.select(f"{rat}_{keypoint}_x" for keypoint in KEYPOINTS).to_numpy()
+        y = table.select(f"{rat}_{keypoint}_y" for keypoint in KEYPOINTS).to_numpy()
+        poses = np.stack([x, y], axis=-1).astype(np.float64)
+        tracks.append((session, rat, np.arange(len(poses)), poses))
+```
+
+The row numbers 0, 1, 2, ... are the times here. This is correct only if the file has a
+row for every timestamp, as the example files do. Otherwise, all rows after a missing one
+get timestamps that are too small, without an error. In that case, use the times in your
+file, for example `table["time"].to_numpy()` in place of `np.arange(len(poses))`. They
+have to be in ascending order. Set `with_timestep` in step 4 to their spacing.
+
+#### Numpy arrays
+
+If you can load your data into numpy, use this section. `load_my_session` stands for your
+function. It returns a dict from the ids of the rats to their arrays in one session. The
+arrays have the shape `(timestamps, keypoints, 2)`, with the keypoints in the order of
+`KEYPOINTS` and NaN where a keypoint was not detected. The remarks on the row numbers in
+the section above apply here too.
 
 ```python
 import numpy as np
@@ -151,78 +184,28 @@ for session in SESSIONS:
         tracks.append((session, rat, times, poses.astype(np.float64)))
 ```
 
-### Option B: a wide CSV (`polars`)
+### 3. Missing detections (`np.interp`)
 
-Use this option for one CSV per session, with a column for each coordinate of each
-keypoint (`rat_a_snout_x`, `rat_a_snout_y`, ..., `rat_b_snout_x`, ...). The script reads
-it with polars, which is installed with vassi. You do not need pandas.
+Two kinds of data can be missing, and they are filled in different places:
 
-```python
-from pathlib import Path
-
-import polars as pl
-
-tables = {session: pl.read_csv(Path(f"{session}.csv")) for session in SESSIONS}
-```
-
-The next block selects the columns of a rat by name, in the order of `KEYPOINTS`, and
-`np.stack` puts x and y next to each other on the last axis. The order of the columns in
-the file does not matter, and other columns, such as the likelihood in the files of
-DeepLabCut, are left out. A missing value becomes NaN, also if its cell is empty. If a
-tool reports a missed keypoint only by a low likelihood, set it to NaN first (see
-"Missing detections").
+- **Timestamps at which a rat was not detected at all.** The first block leaves out these
+  rows, and the others keep their times. When vassi loads the file, it fills the missing
+  timestamps between the first and the last row of a rat by linear interpolation.
+- **Keypoints that are NaN in an existing row.** vassi does not fill them. The second
+  block interpolates each coordinate over the times of the rows, and does not change the
+  detected values.
 
 ```python
-import numpy as np
-
-tracks = []
-for session, table in tables.items():
-    for rat in RATS:
-        x = table.select(f"{rat}_{keypoint}_x" for keypoint in KEYPOINTS).to_numpy()
-        y = table.select(f"{rat}_{keypoint}_y" for keypoint in KEYPOINTS).to_numpy()
-        times = np.arange(table.height)
-        poses = np.stack([x, y], axis=-1).astype(np.float64)
-        tracks.append((session, rat, times, poses))
+detected = []
+for session, rat, times, poses in tracks:
+    rows = np.isfinite(poses).any(axis=(1, 2))
+    detected.append((session, rat, times[rows], poses[rows]))
+tracks = detected
 ```
-
-### CSV files of DeepLabCut (`skip_rows`)
-
-The CSV files of DeepLabCut have the names in several header rows. For them, use the
-next block in place of the one that reads `tables`. In a project with several animals,
-the file starts with the four rows `scorer`, `individuals`, `bodyparts` and `coords`.
-The first column contains the numbers of the rows. The block joins the names to
-`rat_a_snout_x`, `rat_a_snout_y`, `rat_a_snout_likelihood` and so on. `RATS` and
-`KEYPOINTS` have to contain the names of your project. With a single animal, the row
-`individuals` is missing. Read three rows then, and put the id of the animal in front of
-the names.
-
-```python
-from pathlib import Path
-
-import polars as pl
-
-tables = {}
-for session in SESSIONS:
-    path = Path(f"{session}_deeplabcut.csv")
-    header = pl.read_csv(path, has_header=False, n_rows=4, infer_schema_length=0)
-    names = ["_".join(column[1:]) for column in header.iter_columns()]
-    names[0] = "row"
-    tables[session] = pl.read_csv(
-        path, has_header=False, skip_rows=4, schema=dict.fromkeys(names, pl.Float64)
-    )
-```
-
-### Interpolation of missing keypoints (`np.interp`)
-
-vassi does not fill a keypoint that is NaN in an existing row. Fill it before you build
-the store. The next block interpolates each of the 9 * 2 coordinates over the times of
-the rows and leaves the detected values as they are. `np.interp` does not extrapolate.
-NaN at the start or the end gets the nearest detected value. A coordinate that is NaN at
-every timestamp stays NaN.
 
 ```python
 for _, _, times, poses in tracks:
-    for keypoint, axis in np.ndindex(9, 2):
+    for keypoint, axis in np.ndindex(len(KEYPOINTS), 2):
         missing = np.isnan(poses[:, keypoint, axis])
         if not missing.all():
             poses[missing, keypoint, axis] = np.interp(
@@ -230,25 +213,17 @@ for _, _, times, poses in tracks:
             )
 ```
 
-### Rows with missing keypoints left out (`np.isfinite`)
+`np.interp` does not extrapolate. NaN at the start or the end of a track gets the nearest
+detected value. A coordinate that is NaN in all rows stays NaN.
 
-Instead of filling the keypoints, you can leave out every row in which a keypoint is
-NaN. Use the next block in place of the one above. This shorter way is fine if missing
-keypoints are rare. The other rows keep their times, and vassi fills the missing
-timestamps between them when it loads the file. You lose the detected keypoints of the
-rows that you leave out, and a long run of such rows is filled with one straight line
-per coordinate. Rows at the start or the end of a track are not filled. A dyad contains
-only the timestamps from the later start to the earlier end of its two tracks.
+If missing keypoints are rare, you can leave out the rows that contain them. Write `.all`
+in place of `.any` in the first block. The second block then does not change anything. You
+lose the detected keypoints of these rows. A long run of such rows is filled with one
+straight line per coordinate, and rows at the start or the end of a track are not filled.
+A dyad contains only the timestamps from the later start to the earlier end of its two
+tracks.
 
-```python
-complete = []
-for session, rat, times, poses in tracks:
-    finite = np.isfinite(poses).all(axis=(1, 2))
-    complete.append((session, rat, times[finite], poses[finite]))
-tracks = complete
-```
-
-### Schema of the file (`Schema`)
+### 4. Schema of the file (`Schema`)
 
 The file has one row per timestamp and animal. A table with all animals side by side in
 one row per timestamp does not fit. The `Schema` declares the columns with their types
@@ -266,7 +241,7 @@ SESSION_DTYPE = CategoricalDType(SESSIONS)
 
 schema = (
     Schema()
-    .column("keypoints", float, (9, 2))
+    .column("keypoints", float, (len(KEYPOINTS), 2))
     .column("rat_id", RAT_ID_DTYPE, None)
     .with_identity_key("rat_id")
     .column("session", SESSION_DTYPE, None)
@@ -277,7 +252,7 @@ schema = (
 )
 ```
 
-### Columns of the file (`ColumnBuffer`)
+### 5. Columns of the file (`ColumnBuffer`)
 
 `schema.buffer` creates a `ColumnBuffer` with the final number of rows for each column,
 and you write the animals into it one after the other. All rows of one animal in one
@@ -302,7 +277,7 @@ for session, rat, times, poses in tracks:
     buffers["session"].fill_repeating(SESSION_DTYPE.encode(session), count=len(times))
 ```
 
-### File and dataset (`Dataset.from_file`)
+### 6. File and dataset (`Dataset.from_file`)
 
 A `DataStore` is the table with all columns. `to_file` saves the keys and the timestep
 together with the data.
@@ -319,7 +294,8 @@ store.to_file(Path("rats.arrow"))
 ```
 
 `Dataset.from_file` reads them and builds one group per session, with a dyad for each
-ordered pair of rats.
+ordered pair of rats. A session with a single animal does not have a pair and raises a
+`ValueError`. Use `element_type="individual"` for it.
 
 ```python
 from vassi.containers.dataset import Dataset
@@ -329,10 +305,8 @@ dataset = Dataset.from_file(Path("rats.arrow"), element_type="dyad")
 
 ## Other file formats
 
-Only the reader depends on the format. Read the file into one `(timestamps, 9, 2)` array
-per animal, with the keypoints in the order of the `Layout`, and get the animal, the
-session and the timestamps. Put them into `tracks`, as Option A and Option B do. The
-steps after it stay the same.
+Only step 2 depends on the format. Write a function that reads the file into one
+`(timestamps, keypoints, 2)` array per animal, and use it in "Numpy arrays".
 
 To write a reader, you need the structure of the file. Look up the names of the
 datasets, the nesting of the keys, the element types, the order of the axes, the
@@ -348,36 +322,17 @@ not write a made-up reader that looks like working code.
 
 ### Order of the coordinates (`reshape`)
 
-If your reader reshapes a table with 18 columns per rat to `(n, 9, 2)`, the right way
-depends on the order of the columns:
+If your reader reshapes a table with 18 columns per rat, for `n = 9` keypoints, the right
+way depends on the order of the columns:
 
 - **x and y next to each other** (`snout_x, snout_y, left_ear_x, left_ear_y, ...`).
-  `array.reshape(n, 9, 2)` is correct.
-- **All x before all y.** Reshape to `(n, 2, 9)` and swap the last two axes with
+  `array.reshape(-1, n, 2)` is correct.
+- **All x before all y.** Reshape to `(-1, 2, n)` and swap the last two axes with
   `swapaxes(-1, -2)`. Arrays that end in `(..., 2, keypoints)`, such as the CalMS21 data
   in the notebook, need the same swap.
 
 If you mix up the two, keypoints get the coordinates of other keypoints, without an
 error, and the features are meaningless.
-
-## Missing keypoints and missing timestamps
-
-Two kinds of data can be missing, and they are filled in different places:
-
-- **Keypoints that are NaN in an existing row.** Fill them before you build the store,
-  with `np.interp`. The detected keypoints of the row stay as they are. vassi does not
-  fill them, and it does not have a function that estimates a keypoint from the other
-  keypoints.
-- **Timestamps without a row.** Leave them out. `Dataset.from_file` sorts the rows of
-  each animal by timestamp and fills the missing timestamps between the first and the
-  last row by linear interpolation. It then divides the timestamps by the timestep, and
-  they become whole numbers. Do not add rows of NaN for missing timestamps, because vassi
-  does not fill existing rows.
-
-The store accepts NaN, and the file keeps it. If a coordinate next to a missing timestamp
-is NaN, all values that vassi fills for it in this gap are NaN too. Features computed
-from a NaN keypoint are NaN. `sum()`, `mean()` and arithmetic also return NaN. `min()`
-and `max()` skip NaN by default, and window aggregations always do.
 
 ## Mistakes to avoid
 
@@ -393,10 +348,11 @@ and `max()` skip NaN by default, and window aggregations always do.
   the wrong keypoints.
 - **A reshape that does not fit the order of the columns.** Keypoints and coordinates are
   mixed up. See "Order of the coordinates".
-- **NaN left in the poses.** vassi fills missing timestamps only. Fill the keypoints or
-  leave the rows out.
-- **Rows of NaN for missing timestamps.** They stay NaN, and so do the values that are
-  filled next to them. Leave these timestamps out.
+- **NaN left in the poses.** The file keeps NaN, and vassi fills only missing timestamps.
+  If a coordinate next to a missing timestamp is NaN, the filled values are NaN too.
+  Features computed from a NaN keypoint are NaN, and so are `sum()`, `mean()` and
+  arithmetic with them. `min()` and `max()` skip NaN by default, and window aggregations
+  always do.
 - **A reader for a guessed file structure.** Look up the structure first. See "Other file
   formats".
 
@@ -417,10 +373,6 @@ and `max()` skip NaN by default, and window aggregations always do.
   (for example 0.033 seconds for 1/30), or the timestep is wrong, such as 1 for times in
   seconds. Use unrounded seconds, or divide the times by the timestep, round them with
   `np.round` and set `with_timestep(1)`.
-- **`ComputeError: could not parse ...` or `TypeError: ufunc 'isnan' not supported ...`.**
-  `pl.read_csv` chooses the type of a column from its first 100 rows. If they are all
-  empty or whole numbers, the type can be wrong. Pass `infer_schema_length=None` to use
-  all rows.
 
 ## Next step
 

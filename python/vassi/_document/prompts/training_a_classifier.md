@@ -280,9 +280,10 @@ final_model, final_cfg = annotated.fit(
 )
 ```
 
-The model can predict a recording without annotations. Load the tracks with the same
-`element_type` as for the training. The result is a `PredictedDataset` with
-probabilities and without labels.
+The model can predict a recording without annotations. Import its tracks as before
+(`import_external_tracks.md`), here with `SESSIONS = ["session_03"]` and the file name
+`new_rats.arrow`. Load them with the same `element_type` as for the training. The result
+is a `PredictedDataset` with probabilities and without labels.
 
 ```python
 from pathlib import Path

@@ -244,10 +244,9 @@ print(X.shape)  # (1440, 151), float64
 `import_annotations.md`. It has the columns `group`, `actor`, `recipient` and
 `category`.
 
-The numbers in the comments are those of a table in which every rat shows every
-behavior, each for 30 timestamps per session. The three example intervals of
-`import_annotations.md` are enough for this step, but not for `sampling.md` and
-`training_a_classifier.md`.
+In the example, every rat shows every behavior, each for 30 timestamps per session. This
+step also works with a few intervals, but `sampling.md` and `training_a_classifier.md`
+need every behavior in several rats.
 
 ```python
 from vassi.containers import CategoryConfig
