@@ -33,20 +33,16 @@ pub(crate) fn eliminate_common_subexpressions(root: &Arc<LogicalNode>) -> Arc<Lo
     rewrite::substitute(root, &admit::choose(root))
 }
 
-/// Instructions a cache costs besides its loads.
-pub(crate) const ALPHA: usize = 0;
-
 /// Instructions per cache load.
 pub(crate) const BETA: usize = 1;
 
 /// The smallest subtree that is cached, in instructions.
 ///
-/// With `ALPHA = 0` and `BETA = 1` the rule in [`admit::admits`] needs `S >= 3`
-/// at two references and `S >= 2` at more. A floor of 4 declines displacements, which
-/// are two loads and their difference, and kernels that use one several times need
-/// more time. The nested reuse in `benches/cache.rs` has half as many caches with it,
-/// and needs a quarter less time. A floor of 5 also declines distances, which have 4
-/// instructions.
+/// A cache with two references replaces `2 * S` instructions by `S` and two loads, and
+/// saves instructions from `S = 3` on. A floor of 4 declines displacements, which are two
+/// loads and their difference, and kernels that use one several times need more time. The
+/// nested reuse in `benches/cache.rs` has half as many caches with it, and needs a quarter
+/// less time. A floor of 5 also declines distances, which have 4 instructions.
 pub(crate) const FLOOR: usize = 3;
 
 /// A value per node and scope: whether an edge fill moves the rows the node is

@@ -1444,46 +1444,6 @@ fn static_cache_flags(defs: &CacheDefs, order: &[String]) -> HashMap<String, boo
 /// The time offsets each cache is read at.
 type CacheReads = HashMap<String, BTreeSet<i32>>;
 
-/// The time offsets each node is read at.
-type OffsetsByNode = HashMap<*const LogicalNode, BTreeSet<i32>>;
-
-/// The time offsets at which a graph reads its caches and its nodes.
-struct OffsetPrePass {
-    /// The offsets each cache buffer holds, see [`cache_layouts`].
-    caches: HashMap<String, Vec<i32>>,
-    /// For [`offset_multiplicity`].
-    nodes: OffsetsByNode,
-}
-
-/// How many entries per feature a cache over a node would have: one for each time
-/// offset the node is read at.
-///
-/// The count is too high for a static subtree below a shift, which a cache computes
-/// once. Such a cache can be declined although it would be cheap.
-pub(crate) struct OffsetMultiplicity {
-    by_node: OffsetsByNode,
-}
-
-impl OffsetMultiplicity {
-    /// The count for `node`. It is 1 for a node the walk did not reach, such as one
-    /// below an edge fill, where caches are lowered in place.
-    pub(crate) fn of(&self, node: &Arc<LogicalNode>) -> usize {
-        self.by_node
-            .get(&Arc::as_ptr(node))
-            .map_or(1, |offsets| offsets.len().max(1))
-    }
-}
-
-/// The offset counts of a graph before it has caches.
-pub(crate) fn offset_multiplicity(root: &Arc<LogicalNode>) -> OffsetMultiplicity {
-    let defs = discover_cache_definitions(root);
-    let deps = build_cache_dependency_graph(&defs);
-    let sorted = topological_sort(&deps);
-    let static_caches = static_cache_flags(&defs, &sorted);
-    let by_node = cache_layouts(root, &defs, &sorted, &static_caches).nodes;
-    OffsetMultiplicity { by_node }
-}
-
 /// The time offsets each cache buffer holds.
 ///
 /// A cache buffer contains a single timestamp. A cache under a shift is computed
@@ -1511,12 +1471,11 @@ fn cache_layouts(
     defs: &CacheDefs,
     order: &[String],
     static_caches: &HashMap<String, bool>,
-) -> OffsetPrePass {
+) -> HashMap<String, Vec<i32>> {
     let unshifted: BTreeSet<i32> = BTreeSet::from([0]);
     let mut reached: CacheReads = HashMap::new();
-    let mut nodes: OffsetsByNode = HashMap::new();
 
-    accumulate_cache_reads(root, &unshifted, static_caches, &mut reached, &mut nodes);
+    accumulate_cache_reads(root, &unshifted, static_caches, &mut reached);
 
     loop {
         let mut changed = false;
@@ -1526,13 +1485,7 @@ fn cache_layouts(
                 continue;
             };
             let before = materialized_entries(&reached);
-            accumulate_cache_reads(
-                &parents[0],
-                &offsets,
-                static_caches,
-                &mut reached,
-                &mut nodes,
-            );
+            accumulate_cache_reads(&parents[0], &offsets, static_caches, &mut reached);
             changed |= materialized_entries(&reached) != before;
         }
         if !changed {
@@ -1540,11 +1493,10 @@ fn cache_layouts(
         }
     }
 
-    let caches = reached
+    reached
         .into_iter()
         .map(|(name, offsets)| (name, offsets.into_iter().collect()))
-        .collect();
-    OffsetPrePass { caches, nodes }
+        .collect()
 }
 
 /// Number of recorded offsets, which grows until the sweep is done.
@@ -1565,9 +1517,8 @@ fn accumulate_cache_reads(
     offsets: &BTreeSet<i32>,
     static_caches: &HashMap<String, bool>,
     reached: &mut CacheReads,
-    nodes: &mut OffsetsByNode,
 ) {
-    let mut seen: OffsetsByNode = HashMap::new();
+    let mut seen: HashMap<*const LogicalNode, BTreeSet<i32>> = HashMap::new();
     let mut worklist: Vec<(&LogicalNode, BTreeSet<i32>)> = vec![(subtree, offsets.clone())];
 
     while let Some((node, arriving)) = worklist.pop() {
@@ -1599,10 +1550,6 @@ fn accumulate_cache_reads(
                 }
             }
         }
-    }
-
-    for (node, offsets) in seen {
-        nodes.entry(node).or_default().extend(offsets);
     }
 }
 
@@ -1656,7 +1603,7 @@ pub fn compile_with_caches(
     let sorted = topological_sort(&deps);
 
     let static_caches = static_cache_flags(&cache_defs, &sorted);
-    let layouts = cache_layouts(node, &cache_defs, &sorted, &static_caches).caches;
+    let layouts = cache_layouts(node, &cache_defs, &sorted, &static_caches);
 
     let mut cache_ctx = ctx.clone();
     cache_ctx.cache_bodies = cache_defs
@@ -1740,7 +1687,7 @@ mod tests {
         let deps = build_cache_dependency_graph(&defs);
         let sorted = topological_sort(&deps);
         let statics = static_cache_flags(&defs, &sorted);
-        cache_layouts(root, &defs, &sorted, &statics).caches
+        cache_layouts(root, &defs, &sorted, &statics)
     }
 
     #[test]

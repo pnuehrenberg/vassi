@@ -4,29 +4,24 @@
 //! before parents, applies this rule to each:
 //!
 //! ```text
-//! cache v  when  S_v >= FLOOR
-//!           and  S_v * (R_v - 1) > ALPHA + BETA * R_v
-//!           and  C_v <= R_v * K_v
+//! cache v  when  R_v >= 2
+//!           and  S_v >= FLOOR
 //! ```
 //!
-//! - `S_v`: the instructions of the subtree, from `cost::subtree_cost`
 //! - `R_v`: the references to the node, from `multiplicity::reference_counts`
-//! - `C_v`: the entries a cache over the node would have, its cardinality times
-//!   the time offsets it is read at (`compiler::offset_multiplicity`)
-//! - `K_v`: the width of the program its references are lowered into, from
-//!   [`program_widths`]
+//! - `S_v`: the instructions of the subtree, from `cost::subtree_cost`
 //!
-//! The first two conditions save instructions, and with them compile time. The
-//! third declines a cache that has more entries than its references can read.
+//! Both conditions save instructions, and with them compile time. A cache computes the
+//! entries that something reads, however wide the node is. It adds a store for each of
+//! these entries and a load for each read.
 
 use std::sync::Arc;
 
-use crate::kernel::compiler::offset_multiplicity;
 use crate::logical::{Children, LogicalNode};
 
 use super::cost::{descend_scope, subtree_cost};
 use super::multiplicity::reference_counts;
-use super::{ALPHA, BETA, ChosenSet, FLOOR, ReferenceCounts, ScopeKeyed};
+use super::{ChosenSet, FLOOR, ScopeKeyed};
 
 /// A node, and whether an edge fill moves the rows it is computed at.
 ///
@@ -42,12 +37,9 @@ type Candidate = (Arc<LogicalNode>, bool);
 /// is enough.
 pub(crate) fn choose(root: &Arc<LogicalNode>) -> ChosenSet {
     let counts = reference_counts(root);
-    let order = reverse_topological_order(root);
-    let widths = program_widths(root, &order, &counts);
-    let entries = offset_multiplicity(root);
     let mut chosen = ChosenSet::empty();
 
-    for (node, moved_rows) in order {
+    for (node, moved_rows) in reverse_topological_order(root) {
         // A cache buffer contains the timestamp being computed. An edge fill
         // computes its subtree at another row and lowers the caches there in
         // place, and a cache made inside one would never be read.
@@ -55,106 +47,20 @@ pub(crate) fn choose(root: &Arc<LogicalNode>) -> ChosenSet {
             continue;
         }
         let references = counts.get(&node, moved_rows);
-        // The rule cannot hold for a single reference. Skipping it here saves
-        // `subtree_cost` for most of the graph, where the sum of the subtree
-        // sizes is quadratic in the length of a concatenation chain.
+        // Skipping the node here saves `subtree_cost` for most of the graph, where
+        // the sum of the subtree sizes is quadratic in the length of a
+        // concatenation chain.
         if references < 2 {
             continue;
         }
         // `.0` is the instruction count, `.1` the slots.
         let subtree = subtree_cost(&node, moved_rows, &chosen).0;
-        // Every candidate has an entry. 0 would decline a missing one.
-        let width = widths.get(&node, moved_rows).copied().unwrap_or(0);
-        // The buffer has an entry per feature and time offset, and
-        // `offset_multiplicity` is the walk that lays them out.
-        let body = node.cardinality().saturating_mul(entries.of(&node));
-        if admits(subtree, references, body, width) {
+        if subtree >= FLOOR {
             chosen.insert(&node, moved_rows);
         }
     }
 
     chosen
-}
-
-/// The width of the program each candidate's references are lowered into, `K_v`.
-///
-/// The compiled output is a set of programs: the main program with the
-/// cardinality of the root, and one per cache with the cardinality of its body.
-/// A cache computes each of its entries. An inlined copy runs for the features of
-/// its program that need it, and the references to a node cost at most
-/// `S_v * R_v * K_v` inlined.
-///
-/// The width starts at the root and is pushed down along each parent edge:
-///
-/// ```text
-/// K_c = min over parent edges p of ( min(C_p, K_p) if p may be cached else K_p )
-/// ```
-///
-/// A parent may be cached in two cases:
-///
-/// - It is a `Cache`, which is a program at any reference count. Its other reads
-///   are `CacheLoad` leaves, and a cache written by hand sits at `R = 1`.
-/// - It has at least two references. The decision itself is not known here:
-///   [`choose`] takes children before parents, and this pass takes parents first.
-///
-/// The second case also covers parents the rule declines later. Their references
-/// land in the program of the parent, `K_p`. The smaller of `C_p` and `K_p` is
-/// safe for both outcomes: a `K` that is too small can only decline a candidate.
-fn program_widths(
-    root: &Arc<LogicalNode>,
-    order: &[Candidate],
-    counts: &ReferenceCounts,
-) -> ScopeKeyed<usize> {
-    let root_width = root.cardinality();
-    let mut widths: ScopeKeyed<usize> = ScopeKeyed::default();
-    // The root has no parent edge. Its features are those of the main program.
-    widths.insert(root, false, root_width);
-
-    for (node, moved_rows) in order.iter().rev() {
-        // Every pair has an entry. 0 would decline what is below a missing one.
-        let here = widths.get(node, *moved_rows).copied().unwrap_or(0);
-        // A cached parent puts its children inside a program of its own.
-        let below = if counts.get(node, *moved_rows) >= 2
-            || matches!(node.as_ref(), LogicalNode::Cache { .. })
-        {
-            node.cardinality().min(here)
-        } else {
-            here
-        };
-        let child_scope = descend_scope(node, *moved_rows);
-        let children = match node.children() {
-            Children::Leaf => [None, None],
-            Children::Unary(child) => [Some(child), None],
-            Children::Binary(left, right) => [Some(left), Some(right)],
-        };
-        for child in children.into_iter().flatten() {
-            match widths.get_mut(child, child_scope) {
-                Some(width) => *width = (*width).min(below),
-                None => widths.insert(child, child_scope, below),
-            }
-        }
-    }
-
-    widths
-}
-
-/// The admission rule for `S_v`, `R_v`, `C_v` and `K_v`.
-///
-/// `R_v` is 0 for the body of a cache written by hand, and `S_v` reaches
-/// millions on deeply nested graphs. All arithmetic saturates.
-///
-/// `width` does not contain the time offsets below a shift, which `body` does.
-/// A candidate under a shift can be declined where inlining costs more.
-fn admits(subtree: usize, references: usize, body: usize, width: usize) -> bool {
-    // No test depends on this condition, see [`FLOOR`].
-    subtree >= FLOOR
-        && subtree.saturating_mul(references.saturating_sub(1))
-            > ALPHA.saturating_add(BETA.saturating_mul(references))
-        // The program of a cache computes its body once per entry of the buffer. The
-        // inlined copies compute it at most once per feature of the program that holds
-        // them. Equality is admitted: a `Reduce` reads its whole body per
-        // feature, and `R_v * K_v` equals `C_v` for a body it alone reads.
-        && body <= references.saturating_mul(width)
 }
 
 /// Every `(node, scope)` pair reachable from `root`, children before parents.
@@ -203,14 +109,12 @@ fn reverse_topological_order(root: &Arc<LogicalNode>) -> Vec<Candidate> {
 #[cfg(test)]
 mod tests {
     use super::choose;
-    use crate::builder::{ExprBuilder, concatenate, concatenate_shifted};
-    use crate::kernel::cse::testing::{
-        self, body_graph, cached_body_graph, instructions_for, shared_graph_with_references,
-    };
-    use crate::kernel::cse::{ALPHA, BETA};
+    use crate::builder::{ExprBuilder, concatenate};
+    use crate::kernel::cse::BETA;
+    use crate::kernel::cse::testing::{self, instructions_for, shared_graph_with_references};
     use crate::logical::Children;
     use crate::primitives::{BroadcastMode, FillMode};
-    use crate::types::Point;
+    use crate::types::{Point, Scalar, Vector};
 
     /// The number of caches follows the reuse in the graph and not its size.
     ///
@@ -275,152 +179,9 @@ mod tests {
         );
     }
 
-    /// The magnitude of `narrowing_graph(33)` has `C = 33` and `R = 2`, and its
-    /// references sit in the root's program of `K = 2` features. A cache computes
-    /// 33 values per row and inlining at most `R * K = 4`. The first two conditions of
-    /// the rule admit it.
-    #[test]
-    fn declines_a_wide_body_whose_references_narrow_it() {
-        let chosen = choose(&testing::narrowing_graph(33));
-        assert!(
-            chosen.is_empty(),
-            "a body 33 wide reached from a 2-feature program must not be cached",
-        );
-    }
-
-    /// `K_v` is not the width of the root where a cached ancestor sits between.
-    ///
-    /// The 2-feature `pair` has 32 references and becomes a program of its own,
-    /// and the 33-wide body below it is read only there: `33 > 2 * 2` declines
-    /// it. Against the 64 features of the root it would be admitted
-    /// (`33 <= 2 * 64`).
-    #[test]
-    fn prices_a_body_against_the_cached_ancestor_that_narrows_it() {
-        let points: Vec<usize> = (0..33).collect();
-        let pose = ExprBuilder::<Point>::new("pose", 33)
-            .select(&points)
-            .expect("select");
-        let anchor = ExprBuilder::<Point>::new("pose", 33)
-            .select(&[0])
-            .expect("select");
-        let body = pose.to(&anchor, true).expect("to").magnitude();
-        let pair = concatenate([
-            &body.select(&[0]).expect("select"),
-            &body.select(&[1]).expect("select"),
-        ]);
-        let graph = concatenate(vec![&pair; 32]).n();
-
-        let chosen = choose(&graph);
-
-        assert!(
-            chosen.contains(&pair.n(), false),
-            "the 32-times-referenced pair is what creates the narrow program",
-        );
-        assert!(
-            !chosen.contains(&body.n(), false),
-            "the body's references sit inside the pair's 2-feature program, \
-             not the root's 64-feature one",
-        );
-        assert_eq!(chosen.len(), 1, "the pair is the only admitted candidate");
-    }
-
-    /// A `Cache` written by hand is a program at `R = 1`.
-    ///
-    /// The reference count alone gives the body `K = 66` and admits it
-    /// (`33 <= 2 * 66`). The program of the cache gives `K = 2` and declines it
-    /// (`33 > 2 * 2`).
-    #[test]
-    fn declines_a_wide_body_inside_a_hand_written_cache_that_narrows_it() {
-        let points: Vec<usize> = (0..33).collect();
-        let pose = ExprBuilder::<Point>::new("pose", 33)
-            .select(&points)
-            .expect("select");
-        let anchor = ExprBuilder::<Point>::new("pose", 33)
-            .select(&[0])
-            .expect("select");
-        let body = pose.to(&anchor, true).expect("to").magnitude();
-        let inner = concatenate([
-            &body.select(&[0]).expect("select"),
-            &body.select(&[1]).expect("select"),
-        ]);
-        // R = 1: further reads would be `CacheLoad` leaves.
-        let cached = inner.cache("u");
-        // A wide sibling makes the enclosing program wider than the cache body.
-        let spread = ExprBuilder::<Point>::new("pose", 33)
-            .select(&(0..32).collect::<Vec<_>>())
-            .expect("select");
-        let against = ExprBuilder::<Point>::new("pose", 33)
-            .select(&[0, 1])
-            .expect("select");
-        let wide = spread.to(&against, true).expect("to").magnitude();
-        let graph = concatenate([&cached, &wide]).n();
-
-        let chosen = choose(&graph);
-
-        assert!(
-            !chosen.contains(&body.n(), false),
-            "a hand-written cache is a program whatever its reference count, \
-             so the body's references land in its 2 features, not the root's 66",
-        );
-        assert!(chosen.is_empty(), "nothing in this graph is worth caching");
-    }
-
-    /// A parent with two references that the rule declines is no program.
-    ///
-    /// The 66-wide `wide` is declined (`66 > 2 * 2`) and inlined into the
-    /// 2-feature program of the root, and the references to the 33-wide `d` land
-    /// there. The width of `wide` would give `K = 66` and admit `d`
-    /// (`33 <= 2 * 66`). The smaller width `K = 2` declines it.
-    #[test]
-    fn declines_a_wide_body_under_a_parent_the_rule_itself_declines() {
-        let points: Vec<usize> = (0..33).collect();
-        let pose = ExprBuilder::<Point>::new("pose", 33)
-            .select(&points)
-            .expect("select");
-        let anchor = ExprBuilder::<Point>::new("pose", 33)
-            .select(&[0])
-            .expect("select");
-        let d = pose.to(&anchor, true).expect("to").magnitude();
-        // `concatenate` shares the `Arc` and gives `d` two references. The scalar
-        // arithmetic of the builder clones the node, and `d.add(&d)` leaves `d`
-        // at one reference each.
-        let wide = concatenate([&d, &d]);
-        let graph = concatenate([
-            &wide.select(&[0]).expect("select"),
-            &wide.select(&[1]).expect("select"),
-        ])
-        .n();
-
-        let chosen = choose(&graph);
-
-        assert!(
-            !chosen.contains(&wide.n(), false),
-            "the 66-wide parent is itself narrowed to a 2-feature program",
-        );
-        assert!(
-            !chosen.contains(&d.n(), false),
-            "a declined parent does not become a program: its children's \
-             references still land where its own do",
-        );
-        assert!(chosen.is_empty(), "nothing in this graph is worth caching");
-    }
-
-    /// A wide body that its consumers read in full is cached.
-    ///
-    /// The 33-wide body has `R = 67` in a program of `K = 35` features:
-    /// `33 <= 67 * 35`.
-    #[test]
-    fn still_admits_a_body_no_wider_than_the_program_that_holds_it() {
-        let chosen = choose(&testing::wide_shared_graph(33));
-        assert!(
-            !chosen.is_empty(),
-            "shared reuse at program width must stay admitted"
-        );
-    }
-
     #[test]
     fn declines_a_graph_whose_reuse_is_below_threshold() {
-        // linear_config's pose InputSource has R = 4 but S = 1, so 1*(4-1) > 1*4 is false.
+        // linear_config's pose InputSource has R = 4 but S = 1.
         let chosen = choose(&testing::linear_graph());
         assert!(chosen.is_empty());
     }
@@ -466,43 +227,30 @@ mod tests {
         );
     }
 
-    /// A body below a shift of `m` offsets has `C * m` entries.
-    ///
-    /// `wide` has 3 features and two references below a shift of 3 offsets, and
-    /// the two `select` calls above narrow the root to `K = 2` features. Its
-    /// cardinality alone is admissible (`3 <= 2 * 2`), and its entries are not
-    /// (`3 * 3 > 2 * 2`).
+    /// The width of a body does not count. Two of its features are read here.
     #[test]
-    fn declines_a_body_the_offsets_above_it_would_widen_past_its_program() {
-        let pose = ExprBuilder::<Point>::new("pose", 4);
-        let anchor = ExprBuilder::<Point>::new("pose", 4)
-            .select(&[0])
-            .expect("select");
-        let wide = pose
-            .select(&[0, 1, 2])
-            .expect("select")
-            .to(&anchor, true)
-            .expect("to")
-            .magnitude();
-        // `concatenate` shares the `Arc`: two references to `wide`.
-        let shifted = concatenate([&wide, &wide])
-            .shift(&[-1, -2, -3], BroadcastMode::Cross)
-            .expect("shift");
-        let graph = concatenate_shifted([
-            &shifted.select(&[0]).expect("select"),
-            &shifted.select(&[1]).expect("select"),
-        ])
-        .finalize_shift(FillMode::Constant(0.0))
-        .n();
+    fn caches_a_wide_body_with_narrow_readers() {
+        let values = ExprBuilder::<Scalar>::new("values", 100_000);
+        let body = values.add(1.0).expect("add");
+        let first = body.select(&[0]).expect("select");
+        let last = body.select(&[99_999]).expect("select");
+        let chosen = choose(&concatenate([&first, &last]).n());
+        assert!(chosen.contains(&body.n(), false));
+    }
 
-        let chosen = choose(&graph);
+    /// Nothing smaller than a displacement is cached, however often it is used. The length
+    /// of a vector source has two instructions.
+    #[test]
+    fn the_smallest_cached_expression_is_a_displacement() {
+        let pose = ExprBuilder::<Point>::new("pose", 2);
+        let select = |point| pose.select(&[point]).expect("select");
+        let displacement = select(0).to(&select(1), false).expect("to");
+        let length = ExprBuilder::<Vector>::new("velocity", 1).magnitude();
 
-        assert!(
-            !chosen.contains(&wide.n(), false),
-            "a 3-feature body read at 3 offsets holds 9 buffer entries, which \
-             the 2-feature program its references sit in cannot pay for",
-        );
-        assert!(chosen.is_empty(), "nothing in this graph is worth caching");
+        let used_twice = concatenate([&displacement.magnitude(), &displacement.flatten()]).n();
+        assert!(choose(&used_twice).contains(&displacement.n(), false));
+        let used_often = concatenate([&length; 5]).n();
+        assert!(choose(&used_often).is_empty());
     }
 
     /// Children are decided before their parents.
@@ -555,19 +303,5 @@ mod tests {
             BETA + 1,
             "one cache load plus one concatenate select per further reference",
         );
-    }
-
-    #[test]
-    fn alpha_is_zero_whatever_the_body_size() {
-        // One cache read once costs its load, at every size of the body.
-        for depth in [0, 1, 2, 4, 8] {
-            let bare = instructions_for(&body_graph(depth));
-            let cached = instructions_for(&cached_body_graph(depth));
-            assert_eq!(
-                cached - bare,
-                BETA + ALPHA,
-                "per-cache scaffolding must not grow with body size (depth {depth})",
-            );
-        }
     }
 }

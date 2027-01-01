@@ -79,7 +79,7 @@ fn compile_static_without_pass(graph: &Arc<LogicalNode>) -> StaticKernel {
 
 /// Run the pass and check that it rewrote `graph`. A graph the pass declines
 /// would be compared with itself.
-fn assert_rewritten(label: &str, graph: &Arc<LogicalNode>) -> Arc<LogicalNode> {
+pub(crate) fn assert_rewritten(label: &str, graph: &Arc<LogicalNode>) -> Arc<LogicalNode> {
     let rewritten = eliminate_common_subexpressions(graph);
     let before = testing::collect_cache_arcs(graph).len();
     let after = testing::collect_cache_arcs(&rewritten).len();

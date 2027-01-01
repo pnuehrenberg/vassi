@@ -8,7 +8,7 @@ use ndarray::ArrayViewMut3;
 
 use super::Kernel;
 use super::cse::{equivalence, testing};
-use crate::builder::{ExprBuilder, concatenate};
+use crate::builder::{ExprBuilder, concatenate, concatenate_shifted};
 use crate::input::InputData;
 use crate::logical::LogicalNode;
 use crate::primitives::{BroadcastMode, FillMode};
@@ -134,6 +134,36 @@ fn a_cache_computes_only_the_entries_that_are_read() {
 
     let evaluated: Vec<usize> = kernels.iter().map(Kernel::evaluated_values).collect();
     assert_eq!(evaluated, needed);
+}
+
+/// The pass caches a body with more features than its readers need. The cache computes the
+/// entries that something reads, and adds one value for each read. Its stores are not
+/// instructions of the bytecode, and do not count here.
+#[test]
+fn a_cache_adds_at_most_a_load_for_each_read() {
+    let three = distances(3);
+    let steps = concatenate([&three, &three])
+        .shift(&[-1, -2, -3], BroadcastMode::Cross)
+        .expect("shift");
+    let two_steps = concatenate_shifted([0, 1].map(|i| steps.select(&[i]).expect("select")))
+        .finalize_shift(FillMode::Constant(0.0));
+
+    for (reads, graph, loads) in [
+        ("two of 33 entries", testing::narrowing_graph(33), 2),
+        // A distance is a feature, and an operand of the minimum and of the maximum.
+        ("all entries", testing::wide_shared_graph(33), 3 * 33),
+        // The pass also caches the concatenation, which reads the distances.
+        ("two steps of a distance", two_steps.n(), 2 * 2),
+        // Each level reads the two entries of the one below.
+        ("nested pairs", testing::nested_reuse_graph(4), 4 * 2),
+    ] {
+        let cached = equivalence::assert_rewritten(reads, &graph);
+        let (with, without) = (evaluated_values(&cached), evaluated_values(&graph));
+        assert!(
+            with <= without + loads,
+            "{reads}: {with}, without a cache {without}"
+        );
+    }
 }
 
 #[test]

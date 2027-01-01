@@ -8,10 +8,9 @@
 //!
 //! **Their no-cache arms are compiled with the elimination pass off, and must
 //! stay that way.** `ExprBuilder::compile()` runs the pass, and the pass admits
-//! a cache on two of these baselines all by itself — `4x_reuse_no_cache`'s
-//! `speed` sits at `C = 10, R = 31, K = 13` and `no_cache/N`'s magnitude at
-//! `C = 10, R = 21, K = 12`, all three admission conjuncts satisfied. Compiled
-//! through the ordinary entry point they measure auto-cached against
+//! a cache on two of these baselines all by itself: the speed of
+//! `4x_reuse_no_cache` has 31 references, and the distances of `no_cache/10` have
+//! 21. Compiled through the ordinary entry point they measure auto-cached against
 //! hand-cached, which is not what their names say and not the baseline the
 //! groups exist to provide.
 //!
@@ -150,9 +149,7 @@ fn cache_scaling_benchmarks(c: &mut Criterion) {
         let indices: Vec<usize> = (0..*n_feat).collect();
 
         // Non-cached, and compiled with the pass off for the same reason as
-        // `cache_reuse`'s baseline: this shape is `wide_shared_graph`, which the
-        // admission rule is pinned to admit
-        // (`cse::admit::tests::still_admits_a_body_no_wider_than_the_program_that_holds_it`).
+        // `cache_reuse`'s baseline: the pass caches the distances.
         let coords = ExprBuilder::<Point>::new("pose", 33);
         let p = coords.select(&indices).unwrap();
         let t = coords.select(&indices).unwrap();
@@ -256,36 +253,6 @@ fn assert_the_arms_differ(name: &str, off: &Kernel, on: &Kernel) {
     );
 }
 
-/// Fail the run unless the pass left this shape alone.
-///
-/// The counterpart of [`assert_the_arms_differ`], for the shapes the admission
-/// rule declines by design. Admitting nothing makes the pass return its input
-/// `Arc`, so both arms compile the identical graph — and that is the result
-/// under test here, not a broken harness. Equal main-program instruction counts
-/// plus no resolved cache loads is as close as the public API gets to "the pass
-/// admitted nothing": `Kernel::bytecode` exposes the main program only, so a
-/// cache would show up as a main program that shrank and as a cache load that
-/// resolved.
-///
-/// **This cannot detect an off arm that stopped being pass-free**, because an
-/// off arm that silently ran the pass would produce the identical instruction
-/// count too and pass this assertion. That protection rests entirely on the
-/// shapes that use [`assert_the_arms_differ`]: the two admitted throughput
-/// shapes and every depth of the compile-time group. Do not flip the last of
-/// those to this function.
-fn assert_the_pass_declined(name: &str, off: &Kernel, on: &Kernel) {
-    let off_instructions = off.bytecode().instructions().len();
-    let on_instructions = on.bytecode().instructions().len();
-    assert_eq!(
-        on_instructions, off_instructions,
-        "{name}: the pass was expected to decline this shape",
-    );
-    assert!(
-        on.bytecode().cache_load_resolved().is_empty(),
-        "{name}: the pass was expected to decline this shape, but it minted a cache",
-    );
-}
-
 /// Fail the run unless the two arms compute the same thing.
 ///
 /// Comparing the throughput of two kernels only says something if they are two
@@ -345,29 +312,14 @@ fn build_wide_shared(n_points: usize) -> ExprBuilder<Scalar, Unshifted, Temporal
     concatenate([&wide, &wide.reduce_min(true), &wide.reduce_max(true)])
 }
 
-/// A `n_points * n_anchors`-feature body whose two consumers each keep a single
-/// feature of it.
+/// A body of 1089 features whose two consumers each keep a single feature of it.
 ///
-/// The adversarial reuse shape, and the one that tests the no-runtime-cost
-/// claim rather than restating it. The program of a cache computes **all** features
-/// of its body every timestep. An inlined copy computes the one feature that its
-/// consumer keeps. Caching this body therefore computes `n_points * n_anchors`
-/// values in place of two, and the admission rule cannot price instructions alone.
-/// The pass declines both sizes; the arms below are two
-/// compilations of one program, and the comparison is the neutrality check.
-fn build_narrowing_consumers(
-    n_points: usize,
-    n_anchors: usize,
-) -> ExprBuilder<Scalar, Unshifted, Temporal> {
-    let points: Vec<usize> = (0..n_points).collect();
-    let anchors: Vec<usize> = (0..n_anchors).collect();
-    let pose = ExprBuilder::<Point>::new("pose", 33)
-        .select(&points)
-        .unwrap();
-    let anchor = ExprBuilder::<Point>::new("pose", 33)
-        .select(&anchors)
-        .unwrap();
-    let wide = pose.to(&anchor, true).unwrap().magnitude();
+/// The pass caches the body. The cache computes the two features and adds a store and
+/// a load for each. If a cache computed the other features too, the arm with the pass
+/// would be many times slower.
+fn build_narrowing_consumers() -> ExprBuilder<Scalar, Unshifted, Temporal> {
+    let pose = ExprBuilder::<Point>::new("pose", 33);
+    let wide = pose.to(&pose, true).unwrap().magnitude();
     concatenate([&wide.select(&[0]).unwrap(), &wide.select(&[1]).unwrap()])
 }
 
@@ -401,7 +353,7 @@ fn cse_compile_time_benchmarks(c: &mut Criterion) {
     group.finish();
 }
 
-/// Execution throughput, pass off vs pass on, on four reuse shapes.
+/// Execution throughput, pass off vs pass on, on three reuse shapes.
 ///
 /// Compilation happens once per arm, outside the timed loop: what is measured
 /// here is `compute`, so a compile-time win cannot be mistaken for a runtime
@@ -416,25 +368,16 @@ fn cse_throughput_benchmarks(c: &mut Criterion) {
     let data = make_test_data(t_len, 33);
     let inputs = InputData::new().add("pose", data.view()).unwrap();
 
-    // The flag is which side of the admission rule each shape falls on: the
-    // first two are the reuse the pass exists for, the two narrowing shapes are
-    // the ones its cardinality guard declines. A declined shape compiles to one
-    // program twice.
-    let shapes: [(&str, ExprBuilder<Scalar, Unshifted, Temporal>, bool); 4] = [
-        ("nested_reuse_6", build_nested_reuse(6), true),
-        ("wide_shared_33", build_wide_shared(33), true),
-        ("narrowing_33", build_narrowing_consumers(33, 1), false),
-        ("narrowing_1089", build_narrowing_consumers(33, 33), false),
+    let shapes = [
+        ("nested_reuse_6", build_nested_reuse(6)),
+        ("wide_shared_33", build_wide_shared(33)),
+        ("narrowing_1089", build_narrowing_consumers()),
     ];
 
-    for (name, expr, admitted) in shapes.iter() {
+    for (name, expr) in shapes.iter() {
         let off = compile_with_the_pass_off(expr);
         let on = compile_with_the_pass_on(expr);
-        if *admitted {
-            assert_the_arms_differ(name, &off, &on);
-        } else {
-            assert_the_pass_declined(name, &off, &on);
-        }
+        assert_the_arms_differ(name, &off, &on);
         assert_arms_agree(name, &off, &on, &inputs);
 
         group.bench_with_input(BenchmarkId::new("pass_off", name), &inputs, |b, inputs| {

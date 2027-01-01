@@ -83,8 +83,7 @@ pub(crate) fn diamond_graph() -> (Arc<LogicalNode>, Arc<LogicalNode>) {
     let anchor = ExprBuilder::<Point>::new("pose", 4)
         .select(&[0])
         .expect("select");
-    // S = 4: two loads, a displacement, a magnitude. It clears FLOOR = 3 and
-    // satisfies 4 * (2 - 1) > ALPHA + BETA * 2.
+    // S = 4: two loads, a displacement, a magnitude. It clears FLOOR = 3.
     let shared = pose.to(&anchor, true).expect("to").magnitude();
     let graph = concatenate([&shared, &shared]).n();
     (graph, shared.n())
@@ -239,11 +238,8 @@ pub(crate) fn deep_and_wide_graph(depth: usize, width: usize) -> Arc<LogicalNode
     concatenate(vec![&deep; width]).n()
 }
 
-/// A body of `width` features whose two references keep one feature each.
-///
-/// The magnitude has `C = width` and `R = 2` in the root's program of `K = 2`
-/// features. A cache computes `width` values per row and inlining 2. The
-/// same shape is `build_narrowing_consumers(width, 1)` in `benches/cache.rs`.
+/// A body of `width` features whose two references keep one feature each. The same
+/// shape is `build_narrowing_consumers` in `benches/cache.rs`.
 pub(crate) fn narrowing_graph(width: usize) -> Arc<LogicalNode> {
     let points: Vec<usize> = (0..width).collect();
     let pose = ExprBuilder::<Point>::new("pose", width)
@@ -262,9 +258,9 @@ pub(crate) fn narrowing_graph(width: usize) -> Arc<LogicalNode> {
 
 /// The body of [`narrowing_graph`], read in full by every consumer.
 ///
-/// At `width = 33` the magnitude has `C = 33` and `R = 67`, one from the
-/// concatenation and 33 from each of the two reductions, in a program of `K = 35`
-/// features. The same shape is `build_wide_shared(width)` in `benches/cache.rs`.
+/// At `width = 33` the magnitude has `R = 67`, one from the concatenation and 33
+/// from each of the two reductions. The same shape is `build_wide_shared(width)` in
+/// `benches/cache.rs`.
 pub(crate) fn wide_shared_graph(width: usize) -> Arc<LogicalNode> {
     let points: Vec<usize> = (0..width).collect();
     let pose = ExprBuilder::<Point>::new("pose", width)
@@ -345,37 +341,16 @@ pub(crate) fn filled_cache_graph() -> Arc<LogicalNode> {
         .n()
 }
 
-/// A scalar body whose cost grows by one instruction per `depth`.
-///
-/// `depth = 0` is two loads, a displacement and a magnitude, `S = 4`. Each level
-/// adds a `WrapAngle`, which is one instruction and no slot.
-fn scalar_body(depth: usize) -> ExprBuilder<Scalar, Unshifted, Temporal> {
+/// A distance in a cache by hand, read `n` times by a concatenation.
+pub(crate) fn shared_graph_with_references(n: usize) -> Arc<LogicalNode> {
     let pose = ExprBuilder::<Point>::new("pose", 4);
-    let mut body = pose
+    let cached = pose
         .select(&[0])
         .expect("select")
         .to(&pose.select(&[1]).expect("select"), false)
         .expect("to")
-        .magnitude();
-    for _ in 0..depth {
-        body = body.wrap_angle();
-    }
-    body
-}
-
-/// [`scalar_body`] without a cache.
-pub(crate) fn body_graph(depth: usize) -> Arc<LogicalNode> {
-    scalar_body(depth).n()
-}
-
-/// [`scalar_body`] in one cache that is read once.
-pub(crate) fn cached_body_graph(depth: usize) -> Arc<LogicalNode> {
-    scalar_body(depth).cache("body").n()
-}
-
-/// One cache definition, read `n` times by a concatenation.
-pub(crate) fn shared_graph_with_references(n: usize) -> Arc<LogicalNode> {
-    let cached = scalar_body(0).cache("shared");
+        .magnitude()
+        .cache("shared");
     concatenate(vec![&cached; n]).n()
 }
 
