@@ -315,6 +315,57 @@ class TestCacheInAnEdgeFill:
         assert cached.tobytes() == bare.tobytes()
 
 
+class TestFillOfCachedFeatures:
+    """A fill replaces only the rows where a feature lacks a sample."""
+
+    @staticmethod
+    def computed(expression: Scalar) -> np.ndarray:
+        rising = np.arange(1.0, 9.0)[:, np.newaxis]
+        inputs = InputData().add_scalar("rising", rising)
+        return expression.compile().compute(inputs)[:, :, 0].T
+
+    @pytest.mark.parametrize("fill", [-1.0, np.nan])
+    def test_features_of_a_shared_expression(self, fill: float):
+        """The compiler makes a cache of the lags, which both features read."""
+        following = Scalar("rising", 1).add(1.0)
+        before = following.shift([-1, -2, -4], cross=True)
+        after = following.shift([1, 2, 4], cross=True)
+        features = [
+            lags.select([k]).finalize_shift(fill)
+            for lags in (before, after)
+            for k in (0, 1)
+        ]
+
+        np.testing.assert_array_equal(
+            self.computed(concatenate(features)),
+            [
+                [fill, 2, 3, 4, 5, 6, 7, 8],
+                [fill, fill, 2, 3, 4, 5, 6, 7],
+                [3, 4, 5, 6, 7, 8, 9, fill],
+                [4, 5, 6, 7, 8, 9, fill, fill],
+            ],
+        )
+
+    @pytest.mark.parametrize("fill", [-1.0, np.nan])
+    def test_a_number_in_a_cache_by_hand(self, fill: float):
+        """A feature that is a number does not lack samples."""
+        joined = concatenate([Scalar("rising", 1), 7.0]).cache("joined")
+        features = [
+            lags.shift([-2], cross=False).finalize_shift(fill)
+            for lags in (joined, cached_scalar("joined", 2).multiply(2.0))
+        ]
+
+        np.testing.assert_array_equal(
+            self.computed(concatenate(features)),
+            [
+                [fill, fill, 1, 2, 3, 4, 5, 6],
+                [7] * 8,
+                [fill, fill, 2, 4, 6, 8, 10, 12],
+                [14] * 8,
+            ],
+        )
+
+
 class TestCachedReferenceAcceptsALayout:
     """A ``Layout`` reaches every ``cached_*`` door, and the name it carries
     selects the feature the cache definition put in that position.

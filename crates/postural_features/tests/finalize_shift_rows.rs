@@ -9,13 +9,16 @@
 //! computation; `Edge` copies the nearest valid row, which is row `t` clamped
 //! into `[-lo, T - 1 - hi]`.
 
+use std::collections::BTreeSet;
+
 use ndarray::{Array2, Array3};
-use postural_features::builder::ExprBuilder;
+use postural_features::builder::{ExprBuilder, cached_scalar, concatenate};
 use postural_features::common::{gradient_diff, speed};
 use postural_features::input::InputData;
 use postural_features::kernel::Kernel;
+use postural_features::physical::Instruction;
 use postural_features::primitives::{BroadcastMode, FillMode, GradientMode};
-use postural_features::types::{Point, Scalar};
+use postural_features::types::{HasShift, Point, Scalar};
 
 const EPSILON: f64 = 1e-10;
 
@@ -56,7 +59,7 @@ fn assert_column(got: &[f64], want: &[f64], what: &str) {
     assert_eq!(got.len(), want.len(), "{what}: width");
     for (t, (got, want)) in got.iter().zip(want).enumerate() {
         assert!(
-            (got - want).abs() < EPSILON,
+            (got - want).abs() < EPSILON || (got.is_nan() && want.is_nan()),
             "{what}: row {t} is {got}, expected {want}"
         );
     }
@@ -501,6 +504,271 @@ fn a_concatenated_feature_reaches_only_what_its_own_leg_reads() {
         &[1.0, 2.0, 3.0, 4.0, 5.0],
         "the present leg",
     );
+}
+
+/// The caches that the main program of `kernel` reads.
+fn caches_read(kernel: &Kernel) -> BTreeSet<u32> {
+    let reads = kernel.bytecode().instructions().iter();
+    reads
+        .filter_map(|instruction| match instruction {
+            Instruction::LoadCacheValue { cache_idx, .. } => Some(*cache_idx),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Two features of a shared expression are filled one by one. The compiler makes a
+/// cache of the expression, which has a row for both offsets.
+#[test]
+fn a_cached_feature_fills_the_rows_of_its_own_offset() {
+    let data = rising_scalar(8);
+    let next = ExprBuilder::<Scalar>::new("r", 1).add(1.0).expect("add");
+    for fill in [-1.0, f64::NAN] {
+        for (offsets, first, second) in [
+            (
+                [-1, -2, -4],
+                [fill, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0],
+                [fill, fill, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0],
+            ),
+            (
+                [1, 2, 4],
+                [3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, fill],
+                [4.0, 5.0, 6.0, 7.0, 8.0, 9.0, fill, fill],
+            ),
+        ] {
+            let lags = next.shift(&offsets, BroadcastMode::Cross).expect("shift");
+            let filled = |k| {
+                let lag = lags.select(&[k]).expect("select");
+                lag.finalize_shift(FillMode::Constant(fill))
+            };
+            let kernel = concatenate([&filled(0), &filled(1)])
+                .compile()
+                .expect("compile");
+            assert_eq!(caches_read(&kernel).len(), 1);
+
+            let inputs = scalar_inputs(&data);
+            assert_column(&feature(&kernel, &inputs, 0), &first, "the first offset");
+            assert_column(&feature(&kernel, &inputs, 1), &second, "the second offset");
+        }
+    }
+}
+
+/// A shift that takes back a part of another one. The cache is read at the offset -2,
+/// and the offsets on the way there do not count.
+#[test]
+fn a_cached_feature_fills_the_rows_of_its_composed_offset() {
+    let data = rising_scalar(6);
+    let lagged = ExprBuilder::<Scalar>::new("r", 1)
+        .shift(&[-3], BroadcastMode::Cross)
+        .expect("shift")
+        .multiply(2.0)
+        .expect("multiply");
+    let later = lagged.shift(&[1], BroadcastMode::Cross).expect("shift");
+    for fill in [-1.0, f64::NAN] {
+        let fill_mode = FillMode::Constant(fill);
+        let kernel = concatenate([
+            &later.finalize_shift(fill_mode),
+            &lagged.finalize_shift(fill_mode),
+        ])
+        .compile()
+        .expect("compile");
+        assert_eq!(caches_read(&kernel).len(), 1);
+
+        let inputs = scalar_inputs(&data);
+        assert_column(
+            &feature(&kernel, &inputs, 0),
+            &[fill, fill, 2.0, 4.0, 6.0, 8.0],
+            "the offset -3 + 1",
+        );
+        assert_column(
+            &feature(&kernel, &inputs, 1),
+            &[fill, fill, fill, 2.0, 4.0, 6.0],
+            "the offset -3",
+        );
+    }
+}
+
+/// A number has no boundary rows, also as a feature of a cache by hand. The second
+/// cache reads the first one.
+#[test]
+fn a_cache_by_hand_does_not_fill_the_rows_of_a_number() {
+    let data = rising_scalar(5);
+    let joined = ExprBuilder::<Scalar>::new("r", 1).concatenate(7.0);
+    let doubled = cached_scalar("joined", 2).multiply(2.0).expect("multiply");
+    for fill in [-1.0, f64::NAN] {
+        for (offset, rows) in [
+            (-2, [fill, fill, 1.0, 2.0, 3.0]),
+            (2, [3.0, 4.0, 5.0, fill, fill]),
+        ] {
+            let moved = |cached: &ExprBuilder<Scalar>| {
+                cached
+                    .shift(&[offset], BroadcastMode::ElementWise)
+                    .expect("shift")
+                    .finalize_shift(FillMode::Constant(fill))
+            };
+            let kernel = concatenate([
+                &moved(&joined.cache("joined")),
+                &moved(&doubled.cache("doubled")),
+            ])
+            .compile()
+            .expect("compile");
+            assert_eq!(caches_read(&kernel).len(), 2);
+
+            let inputs = scalar_inputs(&data);
+            let twice = rows.map(|row| if row == fill { fill } else { 2.0 * row });
+            assert_column(&feature(&kernel, &inputs, 0), &rows, "the source");
+            assert_column(&feature(&kernel, &inputs, 1), &[7.0; 5], "the number");
+            assert_column(&feature(&kernel, &inputs, 2), &twice, "twice the source");
+            assert_column(
+                &feature(&kernel, &inputs, 3),
+                &[14.0; 5],
+                "twice the number",
+            );
+        }
+    }
+}
+
+/// A fill depends on the timestamp, also if it is the fill of a number. The pass caches
+/// `number`, which is read at two offsets.
+#[test]
+fn a_cached_number_with_a_fill_keeps_the_offset_of_each_read() {
+    let data = rising_scalar(5);
+    let number = ExprBuilder::<Scalar>::constant(2.5)
+        .shift(&[0], BroadcastMode::ElementWise)
+        .expect("shift")
+        .finalize_shift(FillMode::Edge);
+    let ahead = number
+        .shift(&[2], BroadcastMode::ElementWise)
+        .expect("shift")
+        .finalize_shift(FillMode::Constant(-3.5));
+    let source = ExprBuilder::<Scalar>::new("r", 1);
+    let kernel = concatenate([&ahead, &number, &source])
+        .compile()
+        .expect("compile");
+
+    let inputs = scalar_inputs(&data);
+    assert_column(
+        &feature(&kernel, &inputs, 0),
+        &[2.5, 2.5, 2.5, -3.5, -3.5],
+        "two timestamps ahead",
+    );
+    assert_column(&feature(&kernel, &inputs, 1), &[2.5; 5], "the number");
+}
+
+/// The compiler makes a cache of the lags, and another one of an expression that
+/// reads some of them in another order.
+#[test]
+fn a_cache_that_reads_a_cache_fills_the_rows_of_each_offset() {
+    let data = rising_scalar(6);
+    let lags = ExprBuilder::<Scalar>::new("r", 1)
+        .add(1.0)
+        .expect("add")
+        .shift(&[-1, -2, -4], BroadcastMode::Cross)
+        .expect("shift");
+    let reordered = lags.select(&[2, 0]).expect("select");
+    let doubled = reordered.multiply(2.0).expect("multiply");
+    for fill in [-1.0, f64::NAN] {
+        let filled = |lags: &ExprBuilder<Scalar, HasShift>, k| {
+            let lag = lags.select(&[k]).expect("select");
+            lag.finalize_shift(FillMode::Constant(fill))
+        };
+        let kernel = concatenate([
+            &filled(&lags, 0),
+            &filled(&lags, 1),
+            &filled(&doubled, 0),
+            &filled(&doubled, 1),
+        ])
+        .compile()
+        .expect("compile");
+        assert_eq!(caches_read(&kernel).len(), 2);
+
+        let inputs = scalar_inputs(&data);
+        for (k, rows) in [
+            [fill, 2.0, 3.0, 4.0, 5.0, 6.0],
+            [fill, fill, 2.0, 3.0, 4.0, 5.0],
+            [fill, fill, fill, fill, 4.0, 6.0],
+            [fill, 4.0, 6.0, 8.0, 10.0, 12.0],
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_column(&feature(&kernel, &inputs, k), rows, "a filled lag");
+        }
+    }
+}
+
+/// A cached difference between the value 2 timestamps later and the one before.
+#[test]
+fn a_cached_feature_fills_the_rows_of_both_operands() {
+    let data = rising_scalar(8);
+    let read = ExprBuilder::<Scalar>::new("r", 1);
+    let at = |offset| read.shift(&[offset], BroadcastMode::Cross).expect("shift");
+    let difference = at(2).subtract(&at(-1)).expect("subtract");
+    for fill in [-1.0, f64::NAN] {
+        let filled = |difference: &ExprBuilder<Scalar, HasShift>| {
+            difference.finalize_shift(FillMode::Constant(fill))
+        };
+        let doubled = difference.multiply(2.0).expect("multiply");
+        let kernel = concatenate([&filled(&difference), &filled(&doubled)])
+            .compile()
+            .expect("compile");
+        assert_eq!(caches_read(&kernel).len(), 1);
+
+        let inputs = scalar_inputs(&data);
+        for (k, value) in [3.0, 6.0].into_iter().enumerate() {
+            let rows = [fill, value, value, value, value, value, fill, fill];
+            assert_column(&feature(&kernel, &inputs, k), &rows, "a difference");
+        }
+    }
+}
+
+/// Each expression reads a cache by hand below a fill.
+#[test]
+fn a_cached_feature_counts_only_the_samples_that_it_reads() {
+    let data = rising_scalar(6);
+    let read = ExprBuilder::<Scalar>::new("r", 1);
+    for fill in [-1.0, f64::NAN] {
+        let lag = |expression: &ExprBuilder<Scalar>, offset| {
+            let shifted = expression.shift(&[offset], BroadcastMode::ElementWise);
+            shifted.expect("shift")
+        };
+        let filled = |shifted: ExprBuilder<Scalar, HasShift>| {
+            shifted.finalize_shift(FillMode::Constant(fill))
+        };
+
+        let inner = lag(&read, -2).finalize_shift(FillMode::Constant(0.0));
+        let below_another_fill = filled(lag(&inner.cache("inner"), -1));
+        let beside_the_cache = filled(lag(&read.cache("read"), -3).concatenate(&lag(&read, -1)));
+        let joined = read.concatenate(7.0).cache("joined");
+        let in_another_cache = filled(lag(&joined, -1)).cache("outer");
+
+        for (what, expression, rows) in [
+            (
+                "a fill below another one",
+                below_another_fill,
+                vec![[fill, 0.0, 0.0, 1.0, 2.0, 3.0]],
+            ),
+            (
+                "an item beside a cached one",
+                beside_the_cache,
+                vec![
+                    [fill, fill, fill, 1.0, 2.0, 3.0],
+                    [fill, 1.0, 2.0, 3.0, 4.0, 5.0],
+                ],
+            ),
+            (
+                "a fill in a cache that reads another one",
+                in_another_cache,
+                vec![[fill, 1.0, 2.0, 3.0, 4.0, 5.0], [7.0; 6]],
+            ),
+        ] {
+            let kernel = expression.compile().expect("compile");
+            for (k, rows) in rows.iter().enumerate() {
+                let got = feature(&kernel, &scalar_inputs(&data), k);
+                assert_column(&got, rows, what);
+            }
+        }
+    }
 }
 
 /// One read before an edge fill, inside it and after it. The fill moves the row

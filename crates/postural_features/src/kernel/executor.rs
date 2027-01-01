@@ -9,8 +9,8 @@ use crate::input::InputData;
 use crate::logical::LogicalNode;
 use crate::logical::names;
 use crate::physical::{
-    ByteCode, BytecodeError, Instruction, OpNode, SlotKind, SlotOverflow, SourceRequirement,
-    compile_bytecode, compile_bytecode_with_sources,
+    ByteCode, Instruction, OpNode, SlotKind, SlotOverflow, SourceRequirement, compile_bytecode,
+    compile_program,
 };
 
 use super::compiler::CompiledExpression;
@@ -356,24 +356,26 @@ impl BaseKernel {
         source_idx_map: std::collections::HashMap<String, u32>,
         static_source_idx_map: std::collections::HashMap<String, u32>,
     ) -> Result<Self, JitError> {
-        let cache_bytecodes: Vec<ByteCode> = compiled
-            .cache_kernels
-            .iter()
-            .map(|cache_def| {
-                compile_bytecode_with_sources(
-                    &cache_def.compiled.op_node,
-                    cache_def.compiled.cardinality,
-                    source_idx_map.clone(),
-                    static_source_idx_map.clone(),
-                )
-            })
-            .collect::<Result<_, BytecodeError>>()?;
+        let mut cache_bytecodes = Vec::new();
+        let mut cache_reaches = Vec::new();
+        for cache_def in &compiled.cache_kernels {
+            let bytecode = compile_program(
+                &cache_def.compiled.op_node,
+                cache_def.compiled.cardinality,
+                source_idx_map.clone(),
+                static_source_idx_map.clone(),
+                &cache_reaches,
+            )?;
+            cache_reaches.push(bytecode.reaches(cache_def.compiled.cardinality, &cache_reaches));
+            cache_bytecodes.push(bytecode);
+        }
 
-        let mut main_bytecode = compile_bytecode_with_sources(
+        let mut main_bytecode = compile_program(
             &compiled.main.op_node,
             compiled.main.cardinality,
             source_idx_map,
             static_source_idx_map,
+            &cache_reaches,
         )?;
         // Only the main bytecode is kept. It takes over what the caches read, and
         // `validate_sources` checks a source that is read inside a cache alone.

@@ -224,8 +224,9 @@ pub enum OpNode {
         /// The entries of each time offset in the buffer. Empty for a static
         /// cache, which has one entry per feature for all offsets.
         slot_map: Vec<CacheSlot>,
-        /// The offsets the body of the cache reads. A mask above this load
-        /// covers them, and the body is a program of its own.
+        /// The offsets that the body of the cache reads, for all of its features
+        /// together. A mask above this load covers them if the program is compiled
+        /// without its caches. A kernel covers those of the feature that is read.
         body_reach: Reach,
         mapper: IndexMapper,
         /// Values per feature: 1 for scalars, 2 for points and vectors.

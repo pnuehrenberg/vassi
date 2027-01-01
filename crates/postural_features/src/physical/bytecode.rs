@@ -11,7 +11,7 @@ use crate::primitives::{FillMode, OpType, Reach};
 use super::IndexMapper;
 use super::OpNode;
 use super::op_node::CacheSlot;
-use super::section::Stretch;
+use super::section::{Stretch, num_operands};
 
 // ============================================================================
 // Instructions
@@ -419,6 +419,59 @@ impl ByteCode {
     pub(crate) fn operations(&self) -> String {
         let fills: Vec<_> = self.row_masks.iter().map(|mask| mask.fill).collect();
         format!("{:?} {fills:?}", self.instructions)
+    }
+
+    /// The reaches of the features of this program. `caches` has those of the caches that it
+    /// reads.
+    ///
+    /// It runs the program with the offsets that a value depends on in place of the value.
+    pub(crate) fn reaches(&self, num_features: usize, caches: &[FeatureReaches]) -> FeatureReaches {
+        let mut stack: Vec<FeatureReaches> = Vec::new();
+        for instruction in &self.instructions {
+            let mut operands = stack.split_off(stack.len() - num_operands(instruction));
+            let (right, left) = (operands.pop(), operands.pop());
+            stack.push(match (*instruction, left, right) {
+                (Instruction::EnterRowScope { .. }, ..) => continue,
+                (Instruction::LoadValue { load_idx, .. }, ..) => {
+                    let reads = &self.load_resolved[load_idx as usize];
+                    reads.iter().map(|(_, shift)| Reach::at(*shift)).collect()
+                }
+                (
+                    Instruction::LoadCacheValue {
+                        load_idx,
+                        cache_idx,
+                        ..
+                    },
+                    ..,
+                ) => {
+                    let reach_of = |entry: &usize| caches.get(cache_idx as usize)?.get(*entry);
+                    let entries = &self.cache_load_resolved[load_idx as usize];
+                    // `check_programs` refuses the load of a missing entry.
+                    let reaches = entries.iter().map(|k| *reach_of(k).unwrap_or(&Reach::ROW));
+                    reaches.collect()
+                }
+                // A mask gives a value to every row, and the reads below it do not count.
+                (Instruction::RowMask { mask_idx }, ..) => {
+                    let offsets = &self.row_masks[mask_idx as usize].offsets;
+                    offsets.iter().map(|offset| Reach::at(*offset)).collect()
+                }
+                (Instruction::ConcatenateSelect { select_idx }, Some(left), Some(right)) => {
+                    let takes_left = &self.concat_select_resolved[select_idx as usize];
+                    let sides = takes_left.iter().zip(left.into_iter().zip(right));
+                    sides
+                        .map(|(takes_left, (left, right))| if *takes_left { left } else { right })
+                        .collect()
+                }
+                (_, Some(left), Some(right)) => {
+                    let operands = left.into_iter().zip(right);
+                    operands.map(|(left, right)| left.union(right)).collect()
+                }
+                (_, None, Some(operand)) => operand,
+                // A number, a static source or a time span.
+                _ => vec![Reach::ROW; num_features],
+            });
+        }
+        stack.pop().expect("a program has a result")
     }
 
     /// The cache and the entries that each cache load of a section reads.
@@ -834,8 +887,8 @@ pub struct CacheLoadInfo {
     /// Where in the buffer each offset is. Empty for a static cache, whose one entry
     /// answers every offset.
     pub slot_map: Vec<CacheSlot>,
-    /// The offsets the cached expression reads, relative to the row it is computed
-    /// for.
+    /// The offsets that the cached expression reads, for all of its features together.
+    /// See [`OpNode::CacheLoad`].
     pub body_reach: Reach,
     pub mapper: IndexMapper,
 }
@@ -859,6 +912,10 @@ enum MaskRead {
     /// A mask below this one, by its index.
     Mask(usize),
 }
+
+/// For each feature of a program, the timestamp that is computed and the offsets of its
+/// reads outside of the row masks.
+pub(crate) type FeatureReaches = Vec<Reach>;
 
 /// A row mask, resolved per output feature.
 #[derive(Clone, Debug)]
@@ -1383,12 +1440,15 @@ fn apply_k_context(k: usize, context: &[KTransform]) -> usize {
 /// The offsets a read of a mask uses for the output feature `k`, or `None` where the
 /// read does not reach `k`.
 ///
-/// A load and an inner mask read one row. A cache read has the offsets of the cached
-/// expression, moved by the offset of the read.
+/// A load and an inner mask read one row. A cache read has the reach of its entry in
+/// `caches`, which is computed at the offset of the read. A program that is compiled without
+/// its caches has the offsets of the cached expression, moved by the offset of the read.
 fn read_reach(
     ctx: &CompileCtx,
     load_resolved: &[Vec<(usize, i32)>],
+    cache_load_resolved: &[Vec<usize>],
     mask_offsets: &[Vec<i32>],
+    caches: &[FeatureReaches],
     read: MaskRead,
     k: usize,
 ) -> Option<Reach> {
@@ -1400,9 +1460,15 @@ fn read_reach(
         ),
         MaskRead::Cache(idx) => {
             let context = &ctx.cache_load_k_contexts[idx];
+            let load = &ctx.cache_loads[idx];
+            let entry = cache_load_resolved[idx][k];
+            let entries = caches.get(load.cache_idx);
+            if let Some(reach) = entries.and_then(|entries| entries.get(entry)) {
+                return feeds(k, context).then_some(*reach);
+            }
             (
                 context,
-                ctx.cache_loads[idx].body_reach,
+                load.body_reach,
                 apply_k_context_with_offset(k, context).1,
             )
         }
@@ -1515,12 +1581,7 @@ pub fn count_bytecode_slots(root: &OpNode) -> Result<SlotCounts, SlotOverflow> {
 /// # Errors
 /// See [`BytecodeError`].
 pub fn compile_bytecode(root: &OpNode, num_features: usize) -> Result<ByteCode, BytecodeError> {
-    let mut ctx = CompileCtx::new();
-    let mut k_context = Vec::new();
-
-    root.emit_bytecode(&mut ctx, &mut k_context);
-
-    finalize_bytecode(ctx, root, num_features)
+    compile_bytecode_with_sources(root, num_features, Default::default(), Default::default())
 }
 
 /// Compile a tree to bytecode with given indices for the sources, which all programs
@@ -1534,12 +1595,33 @@ pub fn compile_bytecode_with_sources(
     source_idx_map: std::collections::HashMap<String, u32>,
     static_source_idx_map: std::collections::HashMap<String, u32>,
 ) -> Result<ByteCode, BytecodeError> {
+    compile_program(
+        root,
+        num_features,
+        source_idx_map,
+        static_source_idx_map,
+        &[],
+    )
+}
+
+/// Compile a program of a kernel, as [`compile_bytecode_with_sources`] does. `caches` has the
+/// reaches of the caches that are computed before it.
+///
+/// # Errors
+/// See [`BytecodeError`].
+pub(crate) fn compile_program(
+    root: &OpNode,
+    num_features: usize,
+    source_idx_map: std::collections::HashMap<String, u32>,
+    static_source_idx_map: std::collections::HashMap<String, u32>,
+    caches: &[FeatureReaches],
+) -> Result<ByteCode, BytecodeError> {
     let mut ctx = CompileCtx::with_sources(source_idx_map, static_source_idx_map);
     let mut k_context = Vec::new();
 
     root.emit_bytecode(&mut ctx, &mut k_context);
 
-    finalize_bytecode(ctx, root, num_features)
+    finalize_bytecode(ctx, root, num_features, caches)
 }
 
 /// The error of a load that reads a missing feature.
@@ -1595,6 +1677,7 @@ fn finalize_bytecode(
     ctx: CompileCtx,
     root: &OpNode,
     num_features: usize,
+    caches: &[FeatureReaches],
 ) -> Result<ByteCode, BytecodeError> {
     // The indices are wrong after an overflow.
     if let Some(overflow) = ctx.overflow() {
@@ -1706,7 +1789,15 @@ fn finalize_bytecode(
                     ctx.row_mask_reads[mask_idx]
                         .iter()
                         .filter_map(|read| {
-                            read_reach(&ctx, &load_resolved, &mask_offsets, *read, k)
+                            read_reach(
+                                &ctx,
+                                &load_resolved,
+                                &cache_load_resolved,
+                                &mask_offsets,
+                                caches,
+                                *read,
+                                k,
+                            )
                         })
                         .fold(Reach::ROW, |reach, read| {
                             reach.union(read.shifted_by(&[-own(k)]))

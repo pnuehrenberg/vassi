@@ -184,7 +184,7 @@ fn first_instructions(bytecode: &ByteCode) -> Vec<usize> {
 }
 
 /// The number of values that an instruction takes from the stack.
-fn num_operands(instruction: &Instruction) -> usize {
+pub(super) fn num_operands(instruction: &Instruction) -> usize {
     match instruction {
         Instruction::LoadValue { .. }
         | Instruction::LoadStaticValue { .. }

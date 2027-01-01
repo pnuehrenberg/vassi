@@ -1414,10 +1414,11 @@ fn topological_sort(deps: &HashMap<String, Vec<String>>) -> Vec<String> {
     result
 }
 
-/// Whether a subtree reads static data alone.
+/// Whether the value of a subtree is the same at each timestamp: it reads static data alone,
+/// and has no fill, which depends on the timestamp.
 fn is_static_only(node: &LogicalNode, static_caches: &HashMap<String, bool>) -> bool {
     match node {
-        LogicalNode::InputSource { .. } => false,
+        LogicalNode::InputSource { .. } | LogicalNode::FinalizeShift { .. } => false,
         LogicalNode::StaticInputSource { .. } | LogicalNode::Constant(_) => true,
         LogicalNode::CacheLoad { name, .. } => static_caches.get(name).copied().unwrap_or(false),
         _ => node
@@ -1427,7 +1428,7 @@ fn is_static_only(node: &LogicalNode, static_caches: &HashMap<String, bool>) -> 
     }
 }
 
-/// Which caches read static data alone. `order` has dependencies first.
+/// Which caches have the same value at each timestamp. `order` has dependencies first.
 fn static_cache_flags(defs: &CacheDefs, order: &[String]) -> HashMap<String, bool> {
     let mut flags: HashMap<String, bool> = HashMap::new();
     for name in order {

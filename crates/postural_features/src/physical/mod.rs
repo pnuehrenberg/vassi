@@ -5,6 +5,7 @@ mod index_mapper;
 mod op_node;
 mod section;
 
+pub(crate) use bytecode::compile_program;
 pub use bytecode::{
     ByteCode, BytecodeError, Instruction, ResolvedRowMask, ShiftArityMismatch, SlotCounts,
     SlotKind, SlotOverflow, SourceDeclarationConflict, SourceRequirement,
