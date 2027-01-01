@@ -382,7 +382,7 @@ dependencies = [
 
 [[package]]
 name = "columnar_store"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "arrow",
  "criterion",
@@ -417,7 +417,7 @@ dependencies = [
 
 [[package]]
 name = "containers"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "columnar_store",
  "ndarray",
@@ -1306,7 +1306,7 @@ dependencies = [
 
 [[package]]
 name = "postural_features"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "approx",
  "criterion",
@@ -1349,7 +1349,7 @@ dependencies = [
 
 [[package]]
 name = "py_backed_ndarray"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ndarray",
  "numpy",
@@ -1748,7 +1748,7 @@ dependencies = [
 
 [[package]]
 name = "tabular_intervals"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "columnar_store",
  "criterion",
@@ -1821,7 +1821,7 @@ dependencies = [
 
 [[package]]
 name = "trajectory"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "columnar_store",
  "ndarray",
@@ -1936,7 +1936,7 @@ dependencies = [
 
 [[package]]
 name = "vassi"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "arboard",
  "containers",
