@@ -32,8 +32,8 @@ use super::emit_ops::{
 };
 use super::kernel::{ExecuteAllFn, JitKernel};
 use super::loads::{
-    LlvmEnv, emit_load_cache_value, emit_load_places, emit_load_shift_value,
-    emit_load_static_value, emit_load_value,
+    CachePlace, LlvmEnv, cache_values_from, emit_load_cache_value, emit_load_places,
+    emit_load_shift_value, emit_load_static_value, emit_load_value,
 };
 use super::rows::{emit_enter_row_scope, emit_row_mask, timestamp_rows};
 use super::select::{
@@ -139,10 +139,10 @@ impl JitCompiler {
 
     /// Compile caches and a main expression into one function, `execute_all`.
     ///
-    /// It allocates a buffer per cache on the stack, fills the buffers in order with the
-    /// entries that something reads, and then writes the main features to the output. Each
-    /// of these programs is divided into sections. Before each section it stores the index
-    /// tables of the section in the context.
+    /// It computes the caches in order, and stores the entries that something reads in one
+    /// buffer. Then it writes the main features to the output. Each of these programs is
+    /// divided into sections. Before each section it stores the index tables of the section
+    /// in the context.
     ///
     /// # Arguments
     ///
@@ -159,6 +159,7 @@ impl JitCompiler {
         let simd_config = SimdConfig::detect()?;
         let lanes = simd_config.lanes;
         let programs = divide_kernel(cache_bytecodes, main_bytecode, main_num_features);
+        let (caches, num_cache_values) = place_caches(&programs, cache_bytecodes);
         let context = Box::new(Context::create());
         let is_scalar = main_bytecode.is_scalar_output();
         #[cfg(test)]
@@ -185,18 +186,12 @@ impl JitCompiler {
                 module: &module,
                 builder: &builder,
                 ctx_ptr,
+                caches: &caches,
                 lanes,
                 #[cfg(test)]
                 evaluated_values: 0,
             };
-            let caches = programs.iter().zip(cache_bytecodes);
-            let buffers: Vec<_> = caches
-                .map(|(sections, bytecode)| {
-                    let num_places = sections.iter().map(|section| section.places.len()).sum();
-                    (num_places, bytecode.is_scalar_output())
-                })
-                .collect();
-            let mut outputs = execute_all.emit_cache_buffers(&buffers)?;
+            let mut outputs = execute_all.cache_outputs();
             outputs.push(if is_scalar {
                 BatchOutput::Scalars(output_ptr)
             } else {
@@ -236,10 +231,33 @@ impl JitCompiler {
         Ok(JitKernel {
             _context: context,
             execute_all,
+            num_cache_values,
             #[cfg(test)]
             evaluated_values,
         })
     }
+}
+
+/// Put the values of the caches one after another. Returns the place of each cache, and the
+/// number of all values. `programs` are the sections of the caches and of the main
+/// expression.
+fn place_caches(
+    programs: &[Vec<Section>],
+    cache_bytecodes: &[ByteCode],
+) -> (Vec<CachePlace>, usize) {
+    let mut places = Vec::with_capacity(cache_bytecodes.len());
+    let mut end = 0;
+    for (sections, bytecode) in programs.iter().zip(cache_bytecodes) {
+        let num_entries: usize = sections.iter().map(|section| section.places.len()).sum();
+        let xs = end;
+        end += num_entries;
+        let ys = (!bytecode.is_scalar_output()).then_some(end);
+        if ys.is_some() {
+            end += num_entries;
+        }
+        places.push(CachePlace { xs, ys });
+    }
+    (places, end)
 }
 
 /// Give `module` the triple and the data layout of this machine.
@@ -289,9 +307,9 @@ fn verified_execution_engine<'ctx>(
 
 /// Where the batches of a section store their values.
 enum BatchOutput<'ctx> {
-    /// The output of a scalar expression, or the buffer of a scalar cache.
+    /// The output of a scalar expression, or the values of a scalar cache.
     Scalars(PointerValue<'ctx>),
-    /// The buffer of a vector cache, with the x and the y values apart.
+    /// The values of a vector cache, with the x and the y values apart.
     Vectors {
         xs: PointerValue<'ctx>,
         ys: PointerValue<'ctx>,
@@ -308,6 +326,7 @@ struct ExecuteAll<'a, 'ctx> {
     /// Stands at the end of the function.
     builder: &'a Builder<'ctx>,
     ctx_ptr: PointerValue<'ctx>,
+    caches: &'a [CachePlace],
     /// Number of features of a full batch.
     lanes: u32,
     /// Instructions times lanes, over all calls of batch functions.
@@ -316,55 +335,23 @@ struct ExecuteAll<'a, 'ctx> {
 }
 
 impl<'ctx> ExecuteAll<'_, 'ctx> {
-    /// Allocate a buffer per cache on the stack and store their addresses in the
-    /// context. `buffers` contains the number of places of each buffer, and whether the
-    /// values are scalars.
-    fn emit_cache_buffers(
-        &self,
-        buffers: &[(usize, bool)],
-    ) -> Result<Vec<BatchOutput<'ctx>>, JitError> {
-        if buffers.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let ptr_type = self.context.ptr_type(AddressSpace::default());
-        let cache_ptrs = self
-            .builder
-            .build_alloca(ptr_type.array_type(2 * buffers.len() as u32), "cache_ptrs")
-            .map_err(|e| JitError::Codegen(e.to_string()))?;
-
-        let mut outputs = Vec::with_capacity(buffers.len());
-        for (i, &(num_places, is_scalar)) in buffers.iter().enumerate() {
-            let xs = self.reserve_values(num_places)?;
-            // The y pointer of a scalar cache is null.
-            let (ys, output) = if is_scalar {
-                (ptr_type.const_null(), BatchOutput::Scalars(xs))
-            } else {
-                let ys = self.reserve_values(num_places)?;
-                (ys, BatchOutput::Vectors { xs, ys })
-            };
-            for (component, address) in [xs, ys].into_iter().enumerate() {
-                let index = self.index(2 * i + component);
-                // SAFETY: `cache_ptrs` has two pointers for each cache.
-                let entry = unsafe {
-                    self.builder
-                        .build_gep(ptr_type, cache_ptrs, &[index], "cache_ptr")
-                }
-                .map_err(|e| JitError::Codegen(e.to_string()))?;
-                self.builder
-                    .build_store(entry, address)
-                    .map_err(|e| JitError::Codegen(e.to_string()))?;
-            }
-            outputs.push(output);
-        }
-
-        store_ctx_field(
-            self.builder,
-            self.ctx_ptr,
-            ctx_offsets::CACHE_PTRS,
-            cache_ptrs,
-        )?;
-        Ok(outputs)
+    /// Where the batches of each cache store their values.
+    fn cache_outputs(&self) -> Vec<BatchOutput<'ctx>> {
+        let env = LlvmEnv {
+            context: self.context,
+            builder: self.builder,
+        };
+        let from = |first| cache_values_from(&env, self.ctx_ptr, first);
+        let caches = self.caches.iter();
+        caches
+            .map(|cache| match cache.ys {
+                None => BatchOutput::Scalars(from(cache.xs)),
+                Some(ys) => BatchOutput::Vectors {
+                    xs: from(cache.xs),
+                    ys: from(ys),
+                },
+            })
+            .collect()
     }
 
     /// The part of an output that starts at the feature `first`.
@@ -435,9 +422,9 @@ impl<'ctx> ExecuteAll<'_, 'ctx> {
             self.context,
             self.module,
             bytecode,
+            self.caches,
             output,
             places,
-            "batch",
             lanes,
         );
         // Nothing outside the module calls it.
@@ -521,13 +508,6 @@ impl<'ctx> ExecuteAll<'_, 'ctx> {
             .map_err(|e| JitError::Codegen(e.to_string()))?;
 
         Ok(())
-    }
-
-    /// Reserve memory for `len` values in the frame of the function.
-    fn reserve_values(&self, len: usize) -> Result<PointerValue<'ctx>, JitError> {
-        self.builder
-            .build_alloca(self.context.f64_type().array_type(len as u32), "values")
-            .map_err(|e| JitError::Codegen(e.to_string()))
     }
 
     /// The address of the value `index` of an array.
@@ -856,20 +836,20 @@ fn build_batch_function<'ctx>(
     context: &'ctx Context,
     module: &Module<'ctx>,
     bytecode: &ByteCode,
+    caches: &[CachePlace],
     output: &BatchOutput<'ctx>,
     places: Option<PointerValue<'ctx>>,
-    name: &str,
     lanes: u32,
 ) -> FunctionValue<'ctx> {
     let ptr_type = context.ptr_type(AddressSpace::default());
     let apart = matches!(output, BatchOutput::Vectors { .. });
     let params = vec![ptr_type.into(); if apart { 3 } else { 2 }];
-    let function = module.add_function(name, context.void_type().fn_type(&params, false), None);
+    let function = module.add_function("batch", context.void_type().fn_type(&params, false), None);
     let builder = context.create_builder();
     builder.position_at_end(context.append_basic_block(function, "entry"));
     let param = |i| function.get_nth_param(i).unwrap().into_pointer_value();
 
-    let result = process_instructions(context, module, &builder, bytecode, param(0), lanes);
+    let result = process_instructions(context, module, &builder, bytecode, caches, param(0), lanes);
 
     // The values to store, and how many of them stand side by side for each feature.
     let stores = match output {
@@ -1031,6 +1011,7 @@ fn process_instructions<'ctx>(
     module: &Module<'ctx>,
     builder: &Builder<'ctx>,
     bytecode: &ByteCode,
+    caches: &[CachePlace],
     ctx_ptr: PointerValue<'ctx>,
     lanes: u32,
 ) -> JitStackValue<'ctx> {
@@ -1269,7 +1250,7 @@ fn process_instructions<'ctx>(
             Instruction::LoadCacheValue {
                 load_idx,
                 cache_idx,
-                is_scalar,
+                ..
             } => {
                 let is_sequential = bytecode.cache_load_is_sequential()[load_idx as usize];
 
@@ -1283,9 +1264,7 @@ fn process_instructions<'ctx>(
                 let val = emit_load_cache_value(
                     &env,
                     ctx_ptr,
-                    load_idx as usize,
-                    cache_idx as usize,
-                    is_scalar,
+                    caches[cache_idx as usize],
                     is_sequential,
                     resolved_global,
                     lanes,
@@ -1374,13 +1353,12 @@ mod tests {
         let context = Context::create();
         let module = context.create_module("counted");
         let output = BatchOutput::Scalars(context.ptr_type(AddressSpace::default()).const_null());
-        build_batch_function(
-            &context, &module, &bytecode, &output, None, "counted", LANES,
-        )
-        .get_basic_block_iter()
-        .flat_map(|block| block.get_instructions())
-        .filter(counted)
-        .count()
+        let caches = [CachePlace { xs: 0, ys: None }];
+        build_batch_function(&context, &module, &bytecode, &caches, &output, None, LANES)
+            .get_basic_block_iter()
+            .flat_map(|block| block.get_instructions())
+            .filter(counted)
+            .count()
     }
 
     /// A read of one component of one source point, or of one cache entry.
@@ -1519,14 +1497,13 @@ mod tests {
         // SAFETY: the two constants do not read a source.
         unsafe {
             let mut ctx = JitContext::new(
-                0,
                 std::ptr::null(),
                 1,
                 std::ptr::null(),
                 std::ptr::null(),
                 std::ptr::null(),
             );
-            kernel.execute_all(&mut ctx, output.as_mut_ptr());
+            kernel.execute_all(&mut ctx, &mut kernel.cache_buffer(), output.as_mut_ptr());
         }
 
         assert_eq!(output[0], 99.0);

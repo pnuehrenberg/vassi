@@ -521,25 +521,28 @@ impl BaseKernel {
 
 /// Call `f` for every row of the output, in parallel over the rows.
 ///
-/// Row `i` is the timestamp `at[i]`, or `i` without `at`.
-fn dispatch_parallel<F>(result: &mut ndarray::ArrayViewMut3<'_, f64>, at: Option<&[usize]>, f: F)
-where
-    F: Fn(usize, &mut ndarray::ArrayViewMut2<f64>) + Sync,
-{
+/// Row `i` is the timestamp `at[i]`, or `i` without `at`. The rows that a thread computes
+/// one after another share a state from `new_state`.
+fn dispatch_parallel<S>(
+    result: &mut ndarray::ArrayViewMut3<'_, f64>,
+    at: Option<&[usize]>,
+    new_state: impl Fn() -> S + Sync + Send,
+    f: impl Fn(&mut S, usize, &mut ndarray::ArrayViewMut2<f64>) + Sync + Send,
+) {
     match at {
         None => {
             result
                 .axis_iter_mut(Axis(0))
                 .into_par_iter()
                 .enumerate()
-                .for_each(|(t, mut slice)| f(t, &mut slice));
+                .for_each_init(new_state, |state, (t, mut slice)| f(state, t, &mut slice));
         }
         Some(indices) => {
             result
                 .axis_iter_mut(Axis(0))
                 .into_par_iter()
                 .zip(indices.par_iter())
-                .for_each(|(mut slice, &t)| f(t, &mut slice));
+                .for_each_init(new_state, |state, (mut slice, &t)| f(state, t, &mut slice));
         }
     }
 }
@@ -802,21 +805,25 @@ impl Kernel {
         let static_source_strides_ptr = static_data.strides.as_ptr() as usize;
 
         let jit_kernel = &self.base.jit_kernel;
-        dispatch_parallel(output, at, |t, slice| {
-            // SAFETY: `check_programs` accepted the reads and the width of the values, and
-            // `check_sources` the shapes of the arrays, which live until `dispatch_parallel`
-            // returns. `slice` is a row of `output`, whose shape and layout are checked above.
-            unsafe {
-                let mut ctx = JitContext::new(
-                    t,
+        let new_state = || {
+            // SAFETY: the arrays live until `dispatch_parallel` returns.
+            let ctx = unsafe {
+                JitContext::new(
                     source_ptrs_ptr as *const *const f64,
                     t_len,
                     source_strides_ptr as *const SourceStrides,
                     static_source_ptrs_ptr as *const *const f64,
                     static_source_strides_ptr as *const usize,
-                );
-                jit_kernel.execute_all(&mut ctx, slice.as_mut_ptr());
-            }
+                )
+            };
+            (ctx, jit_kernel.cache_buffer())
+        };
+        dispatch_parallel(output, at, new_state, |(ctx, cache_values), t, slice| {
+            ctx.t = t;
+            // SAFETY: `check_programs` accepted the reads and the width of the values, and
+            // `check_sources` the shapes of the arrays. `cache_values` is the buffer of this
+            // kernel, and `slice` a row of `output`, whose shape and layout are checked above.
+            unsafe { jit_kernel.execute_all(ctx, cache_values, slice.as_mut_ptr()) };
         });
 
         Ok(())
@@ -1017,19 +1024,22 @@ impl StaticKernel {
 
         // SAFETY: `without_time` refused temporal sources, and `check_programs` accepted the
         // reads and the width of the values. `validate_sources` accepted the shapes of the
-        // arrays, which live until the end of this function.
+        // arrays, which live until the end of this function. The values of the caches are
+        // written to the buffer of this kernel.
         unsafe {
             let mut ctx = JitContext::new(
-                0,
                 std::ptr::null(),
                 1,
                 std::ptr::null(),
                 static_data.source_ptrs.as_ptr(),
                 static_data.strides.as_ptr(),
             );
-            self.base
-                .jit_kernel
-                .execute_all(&mut ctx, result.as_mut_ptr());
+            let jit_kernel = &self.base.jit_kernel;
+            jit_kernel.execute_all(
+                &mut ctx,
+                &mut jit_kernel.cache_buffer(),
+                result.as_mut_ptr(),
+            );
         }
 
         Ok(result)
@@ -1081,6 +1091,7 @@ impl StaticKernel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::builder::StaticPoint;
     use crate::logical::ReduceOp;
     use crate::physical::IndexMapper;
     use crate::primitives::{FillMode, OpType};
@@ -1360,6 +1371,38 @@ mod tests {
                 panic!("Expected MissingSource, got {other:?}")
             }
         }
+    }
+
+    #[test]
+    fn the_caches_use_every_value_of_their_buffer_and_none_behind_it() {
+        let data = Array2::from_shape_fn((3, 2), |(point, axis)| (point + axis) as f64);
+        let inputs = InputData::new().add_static("pose", data.view()).unwrap();
+        let pose = StaticPoint::new("pose", 3);
+        let displacements = pose.to(&pose, true).unwrap().cache("displacements");
+        let distances = displacements.magnitude().cache("distances");
+        let base = distances.multiply(2.0).unwrap().compile().unwrap().base;
+
+        let len = base.jit_kernel.cache_buffer().len();
+        let mut cache_values = vec![f64::INFINITY; len + 1];
+        let mut output = [0.0; 9];
+        let sources = base.prepare_static_sources(&inputs);
+        // SAFETY: the kernel reads the static points alone, and writes 9 scalars.
+        unsafe {
+            let mut ctx = JitContext::new(
+                std::ptr::null(),
+                1,
+                std::ptr::null(),
+                sources.source_ptrs.as_ptr(),
+                sources.strides.as_ptr(),
+            );
+            let output = output.as_mut_ptr();
+            base.jit_kernel
+                .execute_all(&mut ctx, &mut cache_values, output);
+        }
+
+        let (behind, values) = cache_values.split_last().unwrap();
+        assert!(values.iter().all(|value| value.is_finite()), "{values:?}");
+        assert_eq!(*behind, f64::INFINITY);
     }
 
     #[test]

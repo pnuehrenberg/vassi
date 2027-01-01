@@ -30,7 +30,7 @@ mod ctx_offsets {
     pub const STATIC_SOURCE_STRIDES: usize = 72;
     pub const FLATTEN_SELECT_RESOLVED: usize = 80;
     pub const ABS_SELECT_RESOLVED: usize = 88;
-    pub const CACHE_PTRS: usize = 96;
+    pub const CACHE_VALUES: usize = 96;
 }
 
 /// Sizes and field offsets of the other structs the generated code reads.
@@ -44,8 +44,8 @@ mod struct_layout {
 
 /// What the generated code gets for a timestamp.
 ///
-/// `execute_all` stores the batch, the tables and the cache buffers in it. The feature
-/// `k` of a table is a feature of the section that is computed.
+/// `execute_all` stores the batch, the tables and the buffer of the caches in it. The
+/// feature `k` of a table is a feature of the section that is computed.
 #[repr(C)]
 pub(crate) struct JitContext {
     /// Timestamp to compute
@@ -72,9 +72,8 @@ pub(crate) struct JitContext {
     pub flatten_select_resolved: *const *const u8,
     /// `abs_select_resolved[select_idx][k]`: 1 where the absolute value is taken
     pub abs_select_resolved: *const *const u8,
-    /// Cache buffers: [xs0, ys0, xs1, ys1, ...]. The y pointer of a scalar cache is
-    /// null, and so is the whole field without caches.
-    pub cache_ptrs: *const *const f64,
+    /// The values of all caches, see [`CachePlace`](loads::CachePlace)
+    pub cache_values: *mut f64,
 }
 
 /// What a load reads for one feature.
@@ -98,12 +97,11 @@ pub(crate) struct SourceStrides {
 }
 
 impl JitContext {
-    /// The context of the timestamp `t`, with the sources.
+    /// The context of the first timestamp, with the sources.
     ///
     /// # Safety
     /// All pointers must be valid and remain valid for the lifetime of the context.
     pub(crate) unsafe fn new(
-        t: usize,
         sources: *const *const f64,
         t_len: usize,
         source_strides: *const SourceStrides,
@@ -111,7 +109,7 @@ impl JitContext {
         static_source_strides: *const usize,
     ) -> Self {
         Self {
-            t,
+            t: 0,
             k_base: 0,
             sources,
             t_len,
@@ -123,7 +121,7 @@ impl JitContext {
             static_source_strides,
             flatten_select_resolved: std::ptr::null(),
             abs_select_resolved: std::ptr::null(),
-            cache_ptrs: std::ptr::null(),
+            cache_values: std::ptr::null_mut(),
         }
     }
 }
@@ -187,7 +185,10 @@ mod tests {
             ctx_offsets::ABS_SELECT_RESOLVED,
             offset_of!(JitContext, abs_select_resolved)
         );
-        assert_eq!(ctx_offsets::CACHE_PTRS, offset_of!(JitContext, cache_ptrs));
+        assert_eq!(
+            ctx_offsets::CACHE_VALUES,
+            offset_of!(JitContext, cache_values)
+        );
     }
 
     #[test]

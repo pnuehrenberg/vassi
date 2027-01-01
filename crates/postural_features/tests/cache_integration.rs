@@ -5,7 +5,7 @@
 mod common;
 
 use approx::assert_relative_eq;
-use ndarray::{Array3, array};
+use ndarray::{Array2, Array3, ArrayView2, Axis, array};
 use postural_features::builder::{
     ExprBuilder, StaticPoint, cached_scalar, cached_static_scalar, cached_vector,
 };
@@ -297,4 +297,52 @@ fn test_cache_static_kernel() {
             epsilon = 1e-10,
         );
     }
+}
+
+/// The displacements of this many points to each other have more values than the 2 MiB
+/// stack of a thread has room for.
+const WIDE: usize = 363;
+
+/// Points on a line through the origin. Their distance to each other grows with `scale`.
+fn points_on_a_line(scale: f64) -> Array2<f64> {
+    Array2::from_shape_fn((WIDE, 2), |(point, axis)| {
+        scale * point as f64 * [3.0, 4.0][axis]
+    })
+}
+
+fn assert_distances_on_a_line(distances: ArrayView2<'_, f64>, scale: f64) {
+    for (k, distance) in distances.iter().enumerate() {
+        let points = (k / WIDE).abs_diff(k % WIDE);
+        assert_eq!(*distance, 5.0 * scale * points as f64, "feature {k}");
+    }
+}
+
+/// Every timestamp has other values. Threads that share a buffer would mix them.
+#[test]
+fn a_cache_can_be_larger_than_the_stack_of_a_thread() {
+    let scales = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+    let rows = scales.map(points_on_a_line);
+    let data = ndarray::stack(Axis(0), &rows.each_ref().map(|row| row.view())).unwrap();
+    let inputs = InputData::new().add("pose", data.view()).unwrap();
+
+    let pose = ExprBuilder::<Point>::new("pose", WIDE);
+    let displacements = pose.to(&pose, true).unwrap().cache("displacements");
+    let kernel = displacements.magnitude().compile().unwrap();
+
+    let result = kernel.compute(&inputs, None).unwrap();
+    for (distances, scale) in result.outer_iter().zip(scales) {
+        assert_distances_on_a_line(distances, scale);
+    }
+}
+
+#[test]
+fn a_cache_of_a_static_kernel_can_be_larger_than_the_stack_of_a_thread() {
+    let data = points_on_a_line(1.0);
+    let inputs = InputData::new().add_static("pose", data.view()).unwrap();
+
+    let pose = StaticPoint::new("pose", WIDE);
+    let displacements = pose.to(&pose, true).unwrap().cache("displacements");
+    let kernel = displacements.magnitude().compile().unwrap();
+
+    assert_distances_on_a_line(kernel.compute(&inputs).unwrap().view(), 1.0);
 }

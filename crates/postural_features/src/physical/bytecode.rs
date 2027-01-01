@@ -126,7 +126,7 @@ pub enum Instruction {
     LoadCacheValue {
         /// Index into `cache_load_resolved`
         load_idx: u32,
-        /// Index of the cache buffer
+        /// Index of the cache
         cache_idx: u32,
         /// Whether the cache contains scalars
         is_scalar: bool,
@@ -880,7 +880,7 @@ pub struct AbsSelectInfo {
 /// A cache read.
 #[derive(Clone)]
 pub struct CacheLoadInfo {
-    /// Index of the cache buffer
+    /// Index of the cache
     pub cache_idx: usize,
     /// Features of the cache
     pub source_indices: Vec<usize>,
@@ -1138,7 +1138,7 @@ pub enum BytecodeError {
 /// this error shows that the two disagree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnmaterializedCacheOffset {
-    /// Index of the cache buffer.
+    /// Index of the cache.
     pub cache_idx: usize,
     /// The offset of the read.
     pub offset: i32,

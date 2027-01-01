@@ -484,18 +484,37 @@ pub(super) fn emit_load_static_value<'ctx>(
     }
 }
 
+/// Where the values of a cache are in the buffer of all caches.
+#[derive(Clone, Copy)]
+pub(super) struct CachePlace {
+    /// Index of the first x value.
+    pub(super) xs: usize,
+    /// Index of the first y value. A scalar cache has none.
+    pub(super) ys: Option<usize>,
+}
+
+/// The address of the value `first` in the buffer of all caches.
+pub(super) fn cache_values_from<'ctx>(
+    env: &LlvmEnv<'_, 'ctx>,
+    ctx_ptr: PointerValue<'ctx>,
+    first: usize,
+) -> PointerValue<'ctx> {
+    let LlvmEnv { context, builder } = *env;
+    let values = load_ctx_ptr_field(context, builder, ctx_ptr, ctx_offsets::CACHE_VALUES);
+    let first = context.i64_type().const_int(first as u64, false);
+    // SAFETY: a `CachePlace` is an index into the buffer.
+    unsafe { builder.build_gep(context.f64_type(), values, &[first], "cache_values") }.unwrap()
+}
+
 /// Emit LoadCacheValue instruction.
 ///
 /// `resolved_global` is a constant array in the module: the entry of the cache
 /// the feature `k` reads. A sequential load reads the entry `k` and leaves the
 /// array alone.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_load_cache_value<'ctx>(
     env: &LlvmEnv<'_, 'ctx>,
     ctx_ptr: PointerValue<'ctx>,
-    _load_idx: usize,
-    cache_idx: usize,
-    is_scalar: bool,
+    cache: CachePlace,
     is_sequential: bool,
     resolved_global: PointerValue<'ctx>,
     lanes: u32,
@@ -503,48 +522,10 @@ pub(super) fn emit_load_cache_value<'ctx>(
     let LlvmEnv { context, builder } = *env;
     let f64_type = context.f64_type();
     let i64_type = context.i64_type();
-    let ptr_type = context.ptr_type(AddressSpace::default());
 
     let k_base = load_ctx_field(context, builder, ctx_ptr, ctx_offsets::K_BASE);
-    let cache_ptrs = load_ctx_ptr_field(context, builder, ctx_ptr, ctx_offsets::CACHE_PTRS);
-
-    // cache_ptrs[cache_idx * 2]
-    let xs_ptr_ptr = unsafe {
-        builder
-            .build_gep(
-                ptr_type,
-                cache_ptrs,
-                &[i64_type.const_int((cache_idx * 2) as u64, false)],
-                "cache_xs_ptr_ptr",
-            )
-            .unwrap()
-    };
-    let xs_buffer = builder
-        .build_load(ptr_type, xs_ptr_ptr, "cache_xs_buffer")
-        .unwrap()
-        .into_pointer_value();
-
-    // cache_ptrs[cache_idx * 2 + 1]
-    let ys_buffer = if !is_scalar {
-        let ys_ptr_ptr = unsafe {
-            builder
-                .build_gep(
-                    ptr_type,
-                    cache_ptrs,
-                    &[i64_type.const_int((cache_idx * 2 + 1) as u64, false)],
-                    "cache_ys_ptr_ptr",
-                )
-                .unwrap()
-        };
-        Some(
-            builder
-                .build_load(ptr_type, ys_ptr_ptr, "cache_ys_buffer")
-                .unwrap()
-                .into_pointer_value(),
-        )
-    } else {
-        None
-    };
+    let xs_buffer = cache_values_from(env, ctx_ptr, cache.xs);
+    let ys_buffer = cache.ys.map(|ys| cache_values_from(env, ctx_ptr, ys));
 
     let mut xs_vals = Vec::with_capacity(lanes as usize);
     let mut ys_vals = Vec::with_capacity(lanes as usize);
