@@ -12,6 +12,7 @@ import sys
 
 from . import document
 from .introspect import completions_for, paths_ending_in
+from .taskmap import prompt_ids
 
 
 def configure_parser(parser: argparse.ArgumentParser) -> None:
@@ -141,8 +142,15 @@ def _run_document(args: argparse.Namespace) -> int:
         )
     except ValueError as err:
         print(f"vassi document: {err}", file=sys.stderr)
-        for path in _suggestions(str(err)):
+        suggestions = _suggestions(str(err))
+        for path in suggestions:
             print(f"  did you mean: {path}", file=sys.stderr)
+        if not suggestions and _UNKNOWN.search(str(err)):
+            print(
+                f"  The guides are {', '.join(prompt_ids())}.\n"
+                + "  Run `vassi document` without a name for an overview.",
+                file=sys.stderr,
+            )
         return 2
     try:
         if args.clipboard:

@@ -13,6 +13,7 @@ import pytest
 
 from vassi._cli import main
 from vassi._document import cli, introspect
+from vassi._document.taskmap import prompt_ids
 
 # A private name, leading underscore and not a dunder, anywhere but after a
 # dot.
@@ -115,6 +116,26 @@ def test_cli_unresolvable_target_errors(
         "'no_such_symbol' is neither the name of a guide nor a documented path" in err
     )
     assert "did you mean" not in err
+
+
+def test_cli_lists_the_guides_for_an_unknown_name(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["document", "sleap"]) == 2
+    err = capsys.readouterr().err
+    assert "'sleap' is neither the name of a guide nor a documented path" in err
+    assert prompt_ids()
+    for guide in prompt_ids():
+        assert guide in err
+
+
+def test_cli_does_not_list_the_guides_beside_a_suggested_path(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["document", "SamplingFn"]) == 2
+    err = capsys.readouterr().err
+    assert "did you mean" in err
+    assert "import_external_tracks" not in err
 
 
 def test_cli_clipboard_suppresses_stdout(monkeypatch: pytest.MonkeyPatch) -> None:

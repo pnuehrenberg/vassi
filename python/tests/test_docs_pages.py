@@ -25,7 +25,7 @@ from tests._docs_source import (
     build_site,
 )
 from tests._paths import REPO
-from vassi._document.taskmap import prompts_dir
+from vassi._document.taskmap import prompt_ids, prompts_dir
 from vassi._document.views import agent_view, site_view
 
 
@@ -83,8 +83,7 @@ def test_every_link_leads_to_a_page(site: Site) -> None:
 def test_the_guides_page_lists_every_prompt() -> None:
     page = (DOCS_SOURCE / "guides.rst").read_text(encoding="utf-8")
     described = re.findall(r"^:doc:`guides/(\w+)`$", page, re.MULTILINE)
-    prompts = prompts_dir().glob("*.md")
-    assert sorted(described) == sorted(path.stem for path in prompts)
+    assert sorted(described) == prompt_ids()
     assert described == re.findall(r"^ +guides/(\w+)$", page, re.MULTILINE)
 
 

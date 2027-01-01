@@ -10,20 +10,20 @@ vassi
 
    installation
    getting_started
-   clusters
-   guides
    examples
+   guides
    api/index
    GLOSSARY
-   problems_and_updates
    build_from_source
+   clusters
+   problems_and_updates
 
 Start here
 ----------
 
 vassi labels the behavior of tracked animals, for example when one animal of a group
-chases another. It can also label the behavior of single animals. You need two kinds of
-data:
+chases another. In groups of any size, each label belongs to a single animal or to a pair of
+animals, a :term:`dyad <Dyad>`. You need two kinds of data:
 
 - **Tracks** of the animals, as x and y coordinates from SLEAP, DeepLabCut or another
   tool. vassi does not track animals.
@@ -31,27 +31,33 @@ data:
   the start, the stop and the behavior of each interval, and with the animals that take
   part.
 
-You can train a classifier with these annotations. It then labels the rest of the data.
+You can train a classifier with these annotations. It then labels the rest of the data. For
+this, you write and run short Python scripts, change names and paths in the code of the
+guides, and read error messages. You do not need Rust or machine learning code of your own.
 
 The documentation has these pages:
 
 - :doc:`Installation <installation>` has the commands for uv, conda and plain Python, on
   Windows, macOS and Linux.
-- :doc:`Problems and updates <problems_and_updates>` has solutions to common problems with the
-  installation, and the commands for updates and for the removal.
 - :doc:`Get started <getting_started>` explains a short script, from tracks and
   annotations to a score.
-- :doc:`Computing clusters <clusters>` describes the installation on a cluster, and jobs
-  with SLURM and MPI.
+- :doc:`The examples <examples>` are notebooks with public datasets, from the download to
+  the scores.
 - :doc:`The guides <guides>` each cover one step of the work with your own data. They
   list the decisions that you have to make first, show a complete script, and describe
   mistakes to avoid.
-- :doc:`The examples <examples>` are notebooks with public datasets, from the download to
-  the scores.
+- If you work with an AI agent such as Claude Code or Codex, tell it to run
+  ``vassi document``. The command prints an overview of the guides and the reference, with
+  instructions for the agent. The section "Use with an AI agent" of :doc:`the page Guides
+  <guides>` describes it.
 - :doc:`The API reference <api/index>` describes every class and function.
 - :doc:`The glossary <GLOSSARY>` explains the terms.
 - :doc:`Build from source <build_from_source>` is for computers without a compiled package,
   and for people who want to change vassi.
+- :doc:`Computing clusters <clusters>` describes the installation on a cluster, and jobs
+  with SLURM and MPI.
+- :doc:`Problems and updates <problems_and_updates>` has solutions to common problems with the
+  installation, and the commands for updates and for the removal.
 
 Overview
 --------

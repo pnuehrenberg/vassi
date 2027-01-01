@@ -209,4 +209,6 @@ Your own data
 -------------
 
 :doc:`guides` has one guide for each step, from reading your tracks to scoring the
-predictions.
+predictions. If you work with an AI agent such as Claude Code or Codex, tell it to run
+``vassi document`` before it writes code. The section "Use with an AI agent" of the guides
+page describes this command.

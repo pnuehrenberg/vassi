@@ -48,7 +48,7 @@ from tests._rats_fixtures import (
     write_partly_scored_rats,
     write_rats,
 )
-from vassi._document.taskmap import prompts_dir
+from vassi._document.taskmap import prompt_ids, prompts_dir
 from vassi.columnar_store.dtype import CategoricalDType
 from vassi.columnar_store.store import DataStore
 from vassi.containers import CategoryConfig, extract_observations
@@ -97,6 +97,7 @@ from vassi.postural_features.common import distance
 from vassi.postural_features.expressions.temporal import Point, Scalar
 from vassi.postural_features.kernel import Kernel
 from vassi.review import Review, _server
+from vassi.review._observations import Observations
 from vassi.tabular_intervals import QuantizedIntervalTable
 from vassi.trajectory.trajectory import QuantizedTrajectoryView
 
@@ -256,6 +257,26 @@ def _counts(codes: object) -> list[int]:
     return np.bincount(cast(npt.NDArray[np.uint8], codes)).tolist()
 
 
+def _recorded(
+    sampling_fn: object, draws: list[tuple[AnnotatedDataset, _Drawn]]
+) -> _SamplingFn:
+    """A sampling function that adds each dataset and its drawn rows to ``draws``."""
+
+    def record(
+        dataset: AnnotatedDataset,
+        extractor: BaseExtractor,
+        *,
+        random_state: int | None = None,
+    ) -> _Drawn:
+        drawn = cast(_SamplingFn, sampling_fn)(
+            dataset, extractor, random_state=random_state
+        )
+        draws.append((dataset, drawn))
+        return drawn
+
+    return record
+
+
 def _animals(dataset: AnnotatedDataset | MultiTargetDataset) -> set[int | str]:
     return {animal for _, animal in dataset.actors}
 
@@ -343,6 +364,13 @@ def trained(arena: Path, extracted: dict[str, object]) -> dict[str, object]:
 
 
 @pytest.fixture(scope="module")
+def refined(trained: dict[str, object]) -> dict[str, object]:
+    """The names that `refining_predictions` defines."""
+    given = ["train", "test", "by_animal", "extractor", "model", "cfg", "cv"]
+    return _run("refining_predictions", {name: trained[name] for name in given})
+
+
+@pytest.fixture(scope="module")
 def several_targets(
     tmp_path_factory: pytest.TempPathFactory, extracted: dict[str, object]
 ) -> dict[str, object]:
@@ -357,18 +385,15 @@ def several_targets(
 
 def test_every_prompt_runs() -> None:
     """The blocks of prompt ``x`` run in ``test_x_runs``."""
-    prompts = sorted(path.stem for path in prompts_dir().glob("*.md"))
     not_run = [
         prompt_id
-        for prompt_id in prompts
+        for prompt_id in prompt_ids()
         if _blocks(prompt_id) and f"test_{prompt_id}_runs" not in globals()
     ]
     assert not_run == []
 
 
-@pytest.mark.parametrize(
-    "prompt_id", sorted(path.stem for path in prompts_dir().glob("*.md"))
-)
+@pytest.mark.parametrize("prompt_id", prompt_ids())
 def test_a_prompt_uses_every_name_that_it_imports(prompt_id: str) -> None:
     nodes = [
         node for block in _blocks(prompt_id) for node in ast.walk(ast.parse(block))
@@ -898,16 +923,18 @@ def test_cleaning_keeps_the_time_of_the_higher_priority(
     assert _bounds(by_label.resolve("priority", group_by=_DYAD)) == [(0, 11), (12, 30)]
 
 
-def test_refining_predictions_runs(trained: dict[str, object]) -> None:
-    given = ["train", "test", "by_animal", "extractor", "model", "cfg", "cv"]
-    earlier = {name: trained[name] for name in given}
-    names = _run("refining_predictions", dict(earlier))
-    assert [name for name in earlier if names[name] is not earlier[name]] == []
+def test_refining_predictions_runs(
+    trained: dict[str, object], refined: dict[str, object]
+) -> None:
+    names = refined
+    shared = trained.keys() & names.keys() - {"__builtins__", "print"}
+    assert "cv" in shared
+    assert [name for name in shared if names[name] is not trained[name]] == []
     final, choice = names["final"], names["choice"]
     assert isinstance(final, AnnotatedPredictedDataset)
     assert isinstance(choice, PostprocessingChoice)
     assert names["final_macro_f1"] == final.f1_score_timestamps().mean()
-    test = earlier["test"]
+    test = trained["test"]
     assert isinstance(test, AnnotatedDataset)
     assert final.actors == test.actors
     # the first of the options has the settings of the steps before
@@ -915,7 +942,7 @@ def test_refining_predictions_runs(trained: dict[str, object]) -> None:
     assert isinstance(cleaned, AnnotatedPredictedDataset)
     label = cast(Callable[..., AnnotatedPredictedDataset], names["label"])
     np.testing.assert_array_equal(
-        label(earlier["cv"], window=5, threshold=0.4).y_pred, cleaned.y_pred
+        label(trained["cv"], window=5, threshold=0.4).y_pred, cleaned.y_pred
     )
 
     smoothed, sensitive, argmax = (
@@ -933,12 +960,15 @@ def test_refining_predictions_runs(trained: dict[str, object]) -> None:
     assert shown.sum() > np.count_nonzero(argmax.y_pred)
 
 
-def test_reviewing_observations_runs(
+@pytest.fixture
+def reviewed(
     arena: Path,
     trained: dict[str, object],
+    refined: dict[str, object],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
+) -> dict[str, object]:
+    """The names that `reviewing_observations` defines, with its files in the folder."""
     for name in ("rats.arrow", "observations.arrow"):
         _ = copyfile(arena / name, tmp_path / name)
     for name in ("videos", "static"):
@@ -947,11 +977,55 @@ def test_reviewing_observations_runs(
     monkeypatch.setattr(_server, "STATIC", tmp_path / "static")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.chdir(tmp_path)
-    cv = trained["cv"]
-    assert isinstance(cv, AnnotatedPredictedDataset)
-    cleaned = cv.smooth(5, "mean").discretize().clean_predictions(min_duration=2)
-    names = _run("reviewing_observations", {"cleaned": cleaned})
+    _reviewed_session().to_file(tmp_path / "session_02_reviewed.arrow")
+    given = {
+        **{name: trained[name] for name in ("test", "classifier", "sampling_fn")},
+        **{name: refined[name] for name in ("extractor", "cleaned", "label", "choice")},
+    }
+    return _run("reviewing_observations", given)
 
+
+def _reviewed_session() -> QuantizedIntervalTable:
+    """Predictions for the second session after a correction in the interface.
+
+    The attack starts 10 timestamps earlier and overlaps the background before it. The
+    approach of `rat_c` stops earlier and is a following. Two approaches of `rat_a`
+    toward `rat_c` were missed, and the second one replaces the background toward
+    `rat_b`. The attack and the background of `rat_c` are checked.
+    """
+    predictions = dyad_intervals(
+        [
+            (0, 39, "session_02", "rat_a", "rat_b", "background"),
+            (40, 54, "session_02", "rat_a", "rat_b", "attack"),
+            (55, 119, "session_02", "rat_a", "rat_b", "background"),
+            (0, 119, "session_02", "rat_a", "rat_c", "background"),
+            (0, 119, "session_02", "rat_c", "rat_a", "background"),
+            (60, 79, "session_02", "rat_c", "rat_b", "approach"),
+        ]
+    )
+    for name in ("mean_probability", "max_probability"):
+        predictions = predictions.with_column(name, np.full(len(predictions), 0.5))
+    observations = Observations(predictions)
+    observations.add_column("checked", "checkbox")
+    edits: list[tuple[int, dict[str, int | str]]] = [
+        (1, {"start": 30, "checked": "True"}),
+        (5, {"category": "following", "stop": 69}),
+        (3, {"category": "approach", "start": 20, "stop": 39}),
+        (2, {"category": "approach", "recipient": "rat_c", "start": 60, "stop": 69}),
+        (4, {"checked": "True"}),
+    ]
+    for row, values in edits:
+        for column, value in values.items():
+            observations.set_value(row, column, value)
+    return observations.table
+
+
+def test_reviewing_observations_runs(
+    reviewed: dict[str, object], tmp_path: Path
+) -> None:
+    names = reviewed
+    cleaned = names["cleaned"]
+    assert isinstance(cleaned, AnnotatedPredictedDataset)
     review, dataset = names["review"], names["dataset"]
     assert isinstance(review, Review)
     assert isinstance(dataset, Dataset)
@@ -988,6 +1062,63 @@ def test_reviewing_observations_runs(
         )
 
 
+def test_a_second_round_joins_the_annotations_of_both_sessions(
+    reviewed: dict[str, object], tmp_path: Path
+) -> None:
+    first, new = reviewed["first"], reviewed["new"]
+    in_full, in_part = reviewed["in_full"], reviewed["in_part"]
+    assert isinstance(first, AnnotatedDataset)
+    assert isinstance(new, Dataset)
+    assert isinstance(in_full, AnnotatedDataset)
+    assert isinstance(in_part, AnnotatedDataset)
+    assert {session for session, _ in first.actors} == {"session_01"}
+    assert {session for session, _ in new.actors} == {"session_02"}
+
+    # the interface adds only the column with the boxes
+    predictions = QuantizedIntervalTable.from_file(
+        tmp_path / "session_02_predictions.arrow"
+    )
+    table = QuantizedIntervalTable.from_file(tmp_path / "session_02_reviewed.arrow")
+    assert {*predictions.columns, "checked"} == set(table.columns)
+    with pytest.raises(ValueError, match="'checked', 'max_probability', 'mean_prob"):
+        _ = new.with_annotations(table, category_config=_CONFIG)
+
+    behaviors = {"approach": 20 + 10, "attack": 25, "following": 10}
+    background = new.num_samples - sum(behaviors.values())
+    assert in_full.num_samples_by_category() == {**behaviors, "background": background}
+    # only the checked rows count, also those of the background
+    assert in_part.num_samples_by_category() == {"attack": 25, "background": 120}
+
+    corrected = reviewed["corrected"]
+    assert isinstance(corrected, QuantizedIntervalTable)
+    partly_scored = first.with_annotations(
+        corrected, category_config=_CONFIG, gaps="unlabeled"
+    )
+    assert not partly_scored.labeled.all()
+    for old in (first, partly_scored):
+        for reviewed_session in (in_full, in_part):
+            given = {**reviewed, "first": old, "in_full": reviewed_session}
+            names = _run("reviewing_observations", given, sections=["Second model"])
+            second, config = names["second"], names["second_config"]
+            assert isinstance(second, AnnotatedDataset)
+            assert isinstance(config, CategoryConfig)
+            for part in (old, reviewed_session):
+                labels = second.with_selection(part.actors).y
+                np.testing.assert_array_equal(labels, part.y)
+            assert config.categories == ETHOGRAM
+
+
+def test_a_second_round_leaves_the_test_rats_out(reviewed: dict[str, object]) -> None:
+    draws: list[tuple[AnnotatedDataset, _Drawn]] = []
+    given = {**reviewed, "sampling_fn": _recorded(reviewed["sampling_fn"], draws)}
+    sections = ["Predictions for the new session", "Second model"]
+    _ = _run("reviewing_observations", given, sections=sections)
+    test = reviewed["test"]
+    assert isinstance(test, AnnotatedDataset)
+    assert _animals(test) == {"rat_b"}
+    assert [_animals(dataset) for dataset, _ in draws] == [{"rat_a", "rat_c"}] * 2
+
+
 def test_training_a_classifier_runs(trained: dict[str, object]) -> None:
     names = trained
     cv, train, extractor = names["cv"], names["train"], names["extractor"]
@@ -1017,23 +1148,11 @@ def test_training_a_classifier_runs(trained: dict[str, object]) -> None:
 def test_every_model_is_trained_on_the_same_number_of_rows_of_its_animals(
     arena: Path, trained: dict[str, object]
 ) -> None:
-    sampling_fn = cast(_SamplingFn, trained["sampling_fn"])
-    draws: list[tuple[set[tuple[int | str, int | str]], list[int]]] = []
-
-    def record(
-        dataset: AnnotatedDataset,
-        extractor: BaseExtractor,
-        *,
-        random_state: int | None = None,
-    ) -> _Drawn:
-        drawn = sampling_fn(dataset, extractor, random_state=random_state)
-        draws.append((dataset.actors, _counts(drawn[1])))
-        return drawn
-
+    draws: list[tuple[AnnotatedDataset, _Drawn]] = []
     with chdir(arena):
         _ = _run(
             "training_a_classifier",
-            {**trained, "sampling_fn": record},
+            {**trained, "sampling_fn": _recorded(trained["sampling_fn"], draws)},
             sections=["4. Cross-validation", "5. Model", "New recordings"],
         )
     # the folds for the probabilities of another model are those of step 4
@@ -1043,7 +1162,9 @@ def test_every_model_is_trained_on_the_same_number_of_rows_of_its_animals(
     )
     fitted = [part for part, _ in folds]
     fitted += [cast(AnnotatedDataset, trained[name]) for name in ("train", "annotated")]
-    assert draws == [(dataset.actors, [60, 60, 60, 60]) for dataset in fitted]
+    assert [(dataset.actors, _counts(y)) for dataset, (_, y, _) in draws] == [
+        (dataset.actors, [60, 60, 60, 60]) for dataset in fitted
+    ]
 
 
 def test_a_classifier_without_weights_is_trained_with_a_changed_argument(

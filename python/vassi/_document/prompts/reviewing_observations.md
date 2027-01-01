@@ -29,6 +29,16 @@ vassi document vassi.containers.dataset.AnnotatedPredictedDataset.predictions_wi
   vassi.containers.dataset.Dataset.with_annotations \
   vassi.tabular_intervals.QuantizedIntervalTable.to_file \
   vassi.tabular_intervals.QuantizedIntervalTable.from_file
+
+# a second round of training: selecting sessions, predicting and training, in full
+vassi document vassi.containers.dataset.Dataset.with_selection \
+  vassi.containers.dataset.Dataset.predict vassi.containers.dataset.AnnotatedDataset.fit
+
+# a second round of training: joining two tables, in full
+vassi document vassi.containers.dataset.AnnotatedDataset.annotations \
+  vassi.tabular_intervals.IntervalTable.select_mask \
+  vassi.tabular_intervals.IntervalTable.select_metadata_columns \
+  vassi.tabular_intervals.IntervalTable.concatenate
 ```
 
 You cannot see or operate the review interface. If the user wants to look at their data
@@ -58,8 +68,9 @@ first frame of each video.
   corrected table is available in the notebook at once. `vassi review` does not need a
   notebook, and you continue from the saved file.
 - **Annotations or predictions.** Correct the annotations if you want to train with
-  them. Corrected predictions are not independent annotations. Do not use them to score
-  the classifier that predicted them.
+  them. For sessions without annotations, correct the predictions (see "Second round of
+  training"). Corrected predictions are not independent annotations. Do not use them to
+  score the classifier that predicted them.
 - **Which intervals to check.** If you only look at the predicted attacks, you find the
   false ones, but not the attacks that were missed. For these, look at the annotated
   attacks too.
@@ -220,6 +231,143 @@ from vassi.tabular_intervals import QuantizedIntervalTable
 saved = QuantizedIntervalTable.from_file(Path("observations_reviewed.arrow"))
 ```
 
+## Second round of training
+
+If only some of your sessions are annotated, you can correct predictions for the others
+in place of scoring them from the start. Train a classifier with the first annotations,
+predict the new sessions, and correct the predictions in the review interface. Then add
+them to the first annotations and train again.
+
+In this section, only `session_01` is annotated at first, and `session_02` is new. The
+tracks of both have to be in one file, here `rats.arrow`. The code continues the script
+above with its `dataset`, its `category_config` and the first annotations, here
+`corrected` (`saved` after `vassi review`). It also uses `extractor`
+(`extraction_pipeline.md`), `test`, `classifier` and `sampling_fn`
+(`training_a_classifier.md`), and `label` and `choice` (`refining_predictions.md`).
+
+### Predictions for the new session (`predict`)
+
+Leave out the rats in `test`, because you need them to score the second model. Of the
+other rats, `first` contains the dyads of the annotated session, and `new` those of all
+other sessions. Each category needs at least one interval in `first`. Each actor in
+`without_test.actors` is a pair of a session and a rat. If an id names different animals
+in different sessions, pass `test.actors` in place of `test_rats`.
+
+```python
+test_rats = {rat for _, rat in test.actors}
+without_test = dataset.with_selection(test_rats, discard=True)
+in_session_01 = [actor for actor in without_test.actors if actor[0] == "session_01"]
+first = without_test.with_selection(in_session_01).with_annotations(
+    corrected, category_config=category_config
+)
+first_model, first_config = first.fit(
+    classifier, extractor, sampling_fn, random_state=0
+)
+
+new = without_test.with_selection(in_session_01, discard=True)
+predicted = new.predict(first_model, extractor, category_config=first_config)
+refined = label(predicted, **choice.option)
+refined.predictions.to_file(Path("session_02_predictions.arrow"))
+```
+
+### Correction of the predictions (`vassi review`)
+
+```bash
+vassi review --tracks rats.arrow --observations session_02_predictions.arrow \
+  --videos videos
+```
+
+The table also has rows for the predicted background. Correct the table as follows:
+
+- If a behavior is predicted where it does not occur, change its category, for example
+  to `background`.
+- If the start or the stop of a behavior is wrong, correct it.
+- If a behavior was missed, it is in a row of the background. Change the category, start
+  and stop of this row to those of the behavior.
+- If the row contains a second missed behavior, change any other background row of the
+  same actor and session in the table, if necessary also its recipient. If none is left,
+  score the behavior with other software, and join its table to the selected rows and
+  columns below.
+
+<!-- agent-only -->
+Ask the user whether they review each new session in full or only in part.
+<!-- /agent-only -->
+Decide how much of the session you review:
+
+- **In full.** You check the whole session for every dyad in the table, also the predicted
+  background. All time without a behavior is then known to be background.
+- **In part.** You check only some of the rows, for example the least certain ones. Add a
+  column `checked` with checkboxes, and check the box of each row after you have reviewed
+  its start, stop and category. The behavior in the other rows is not known.
+
+Save the table as `session_02_reviewed.arrow`.
+
+### Annotations of the new session (`with_annotations`)
+
+A table of predictions has more columns than `with_annotations` accepts, here
+`mean_probability`, `max_probability` and `checked`. Select the columns `group`, `actor`,
+`recipient` and `category`. Leave out `recipient` in a dataset of individuals. The start
+and the stop always stay in the table.
+
+```python
+IDS_AND_CATEGORY = ["group", "actor", "recipient", "category"]
+
+reviewed = QuantizedIntervalTable.from_file(Path("session_02_reviewed.arrow"))
+```
+
+If you reviewed the session in full, keep only the rows of the behaviors. By default,
+`with_annotations` labels the rest of every session in `new` as background. A behavior
+with a corrected start or stop then cannot overlap a row of the background. If you did not
+review all new sessions in full, select those that you did (`with_selection`), and use
+this selection in place of `new` in the next block only.
+
+```python
+background = reviewed.dtype_for("category").encode("background")
+behaviors = reviewed.select_mask(reviewed.column("category") != background)
+in_full = new.with_annotations(
+    behaviors.select_metadata_columns(IDS_AND_CATEGORY), category_config=category_config
+)
+```
+
+If you reviewed the session in part, keep all checked rows, also those of the background,
+and pass `gaps="unlabeled"` (see "Partly scored time" in `import_annotations.md`).
+
+```python
+is_checked = reviewed.dtype_for("checked").encode("True")
+checked = reviewed.select_mask(reviewed.column("checked") == is_checked)
+in_part = new.with_annotations(
+    checked.select_metadata_columns(IDS_AND_CATEGORY),
+    category_config=category_config,
+    gaps="unlabeled",
+)
+```
+
+### Second model (`concatenate`, `fit`)
+
+Join the annotations of both sessions, and train a new model with them. If you reviewed
+the session in part, use `in_part` in place of `in_full`. If you have sessions of both
+kinds, join all three tables.
+
+```python
+second = without_test.with_annotations(
+    QuantizedIntervalTable.concatenate([first.annotations, in_full.annotations]),
+    category_config=category_config,
+    gaps="unlabeled",
+)
+second_model, second_config = second.fit(
+    classifier, extractor, sampling_fn, random_state=0
+)
+```
+
+Both tables also have rows for the background, and all time without a row stays
+unlabeled. If only a part of the time was scored in the first annotations, pass
+`gaps="unlabeled"` for `first` too.
+
+`sizes` in `sampling_fn` also limits the rows of the second round. To train with more
+rows, choose larger sizes. Then score the second model with `test`, as in "Final score of
+the test side" in `refining_predictions.md`. This score is for the final model. If you plan
+a second round, do not score the first model with `test`.
+
 ## Individuals and several targets
 
 **Individuals.** The column `recipient` is optional. A row without it shows the behavior of
@@ -252,12 +400,14 @@ and the others are not drawn. Pass the file to see all of them.
 
 - **`ValueError: the intervals of group ... overlap within its timestamps`.** A new
   start or stop in the interface does not change the row before or after it.
-  `with_annotations` names the dyad and both intervals. Correct one of them in the
-  interface.
+  `with_annotations` names the dyad and both intervals. Correct or delete one of them in
+  the interface.
 - **`ValueError: column 'category' must have the categories of category_config in the
   same order`.** A category was entered in the interface that is not in
   `category_config`. Add it at the end of the list there. If you changed the rows back,
-  also remove the unused category from the list of the values in the interface.
+  also remove the unused category from the list of the values in the interface. In a
+  second round of training, use only the categories of `category_config`. The predictions
+  also lack a category that does not have a size in `sampling_fn`.
 - **`TypeError: MultiTargetDataset given for tracks`.** Pass the file with the tracks, and
   one table for each behavior (see "Individuals and several targets").
 - **`ImportError: libEGL.so.1: cannot open shared object file`**, or the same with

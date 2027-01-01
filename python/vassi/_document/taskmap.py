@@ -274,7 +274,8 @@ def prompt_summary(prompt_id: str) -> str:
     return first_sentence(" ".join(body_lines))
 
 
-def _prompt_ids() -> list[str]:
+def prompt_ids() -> list[str]:
+    """The names of the guides, sorted."""
     return sorted(p.stem for p in prompts_dir().glob("*.md"))
 
 
@@ -291,7 +292,7 @@ def _map_modules() -> list[tuple[str, Entry]]:
 
 def build_map() -> str:
     modules = _map_modules()
-    ids = _prompt_ids()
+    ids = prompt_ids()
     # Prompts and modules share one numbering: both are entries a reader pulls
     # by name, so one sequence numbers each of them once and the entry count on
     # the marker lines covers the whole map.

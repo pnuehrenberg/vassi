@@ -30,7 +30,7 @@ import pytest
 
 from vassi._cli import build_parser
 from vassi._document import document
-from vassi._document.taskmap import prompts_dir
+from vassi._document.taskmap import prompt_ids, prompts_dir
 
 # Longest output of a command in a prompt. The tools in which an AI agent runs cut
 # the output of a command at a limit that this package does not know. This is the
@@ -103,11 +103,6 @@ def _cases() -> list[tuple[str, list[str]]]:
     ]
 
 
-def _prompt_ids() -> list[str]:
-    """Every `vassi document <prompt_id>` the tool can serve, one case each."""
-    return [path.stem for path in _prompt_files()]
-
-
 @pytest.mark.parametrize("case,words", _cases(), ids=lambda value: value)
 def test_every_prompt_command_resolves_and_fits(case: str, words: list[str]) -> None:
     text = _render(words)  # a bad target raises ValueError naming it
@@ -117,7 +112,7 @@ def test_every_prompt_command_resolves_and_fits(case: str, words: list[str]) -> 
     )
 
 
-@pytest.mark.parametrize("prompt_id", _prompt_ids(), ids=lambda value: value)
+@pytest.mark.parametrize("prompt_id", prompt_ids())
 def test_pulling_a_prompt_by_id_fits_its_own_budget(prompt_id: str) -> None:
     text = document(prompt_id)
     assert len(text) <= MAX_PROMPT_CHARACTERS, (
