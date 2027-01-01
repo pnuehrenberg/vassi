@@ -33,7 +33,7 @@ animals, a :term:`dyad <Dyad>`. You need two kinds of data:
 
 You can train a classifier with these annotations. It then labels the rest of the data. For
 this, you write and run short Python scripts, change names and paths in the code of the
-guides, and read error messages. You do not need Rust or machine learning code of your own.
+guides, and read error messages. You do not need to write machine learning code yourself.
 
 The documentation has these pages:
 

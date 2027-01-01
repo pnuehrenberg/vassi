@@ -8,21 +8,20 @@ from textwrap import dedent
 from typing import cast
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 from tests._docs_source import DOCS_SOURCE
 from tests._paths import REPO
 from vassi.columnar_store.dtype import CategoricalDType
 from vassi.columnar_store.store import DataStore
-from vassi.containers import CategoryConfig, extract_observations
+from vassi.containers import extract_observations
 from vassi.containers.dataset import (
     AnnotatedDataset,
     AnnotatedPredictedDataset,
     Dataset,
     PredictedDataset,
 )
-from vassi.containers.protocols import SamplingFn
-from vassi.containers.sampling import BaseExtractor
 from vassi.review import _server
 from vassi.tabular_intervals import QuantizedIntervalTable
 from vassi.trajectory import Schema
@@ -118,13 +117,7 @@ def test_the_readme_example_prints_intervals_and_scores(
 
     _assert_no_shared_group(names)
     # as many timestamps of each category, as the comment in the example says
-    draw = cast(
-        SamplingFn[AnnotatedDataset, BaseExtractor, CategoryConfig],
-        names["sampling_fn"],
-    )
-    train = cast(AnnotatedDataset, names["train"])
-    extractor = cast(BaseExtractor, names["extractor"])
-    _, labels, _ = draw(train, extractor, random_state=0)
+    labels = cast(npt.NDArray[np.uint8], names["y"])
     assert np.bincount(labels).tolist() == [8, 8]
     # the text below it: a table, and a score of 1 for each category
     predicted = cast(AnnotatedPredictedDataset, names["predicted"])

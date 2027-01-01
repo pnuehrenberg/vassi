@@ -195,9 +195,9 @@ def build_extractor(params):
     return build_arena_extractor(with_aggregator(kernel, params))
 ```
 
-The second one returns the sampling function from step 2 of `training_a_classifier.md`,
+The second one returns the sampling function from step 4 of `training_a_classifier.md`,
 with the number of background rows of the trial. For a mutual behavior, draw from the
-selection that is described there.
+selection in step 2 of that guide.
 
 ```python
 def build_sampling_fn(params):

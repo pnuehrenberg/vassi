@@ -69,19 +69,12 @@ extractor = KernelExtractor(
 by_cage = grouping_scope.Group({cage: cage for cage, _ in dataset.actors})
 train, test = dataset.split(0.5, group_by=by_cage, random_state=0)
 
-
-# the training rows: as many timestamps with approach as without
-def sampling_fn(dataset, extractor, *, random_state=None):
-    drawn, _ = dataset.sampler(random_state=random_state).sample_by_categories(
-        {"background": 8, "approach": 8}, extractor
-    )
-    return drawn
-
-
-# a classifier, trained on these rows of the train side
-model, categories = train.fit(
-    RandomForestClassifier(), extractor, sampling_fn, random_state=0
+# the training data: as many timestamps with approach as without
+(X, y, categories), _ = train.sampler(random_state=0).sample_by_categories(
+    {"background": 8, "approach": 8}, extractor
 )
+model = RandomForestClassifier(random_state=0)
+model.fit(X, y)
 
 # the predicted intervals and the F1 score of each category
 predicted = test.predict(model, extractor, category_config=categories).discretize()

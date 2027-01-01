@@ -152,11 +152,10 @@ of the train rows.
 
 ### 2. Training batch from the train side (`sample_by_categories`)
 
-`sampling_fn` draws the training rows from a dataset. It is a function, because the
-cross-validation in step 4 calls it for every fold, and `fit` in step 5 for the whole
-train side. `dataset.sampler()` returns a `Sampler`, and its method
-`sample_by_categories` returns the features of the drawn rows, their labels and the
-config of the labels.
+`train.sampler()` returns a `Sampler`, and its method `sample_by_categories` draws rows of
+the train side. It returns their features `X`, their labels `y` and the config of the
+labels. The last element of the result is a sampler without the drawn rows. The script
+does not need it and assigns it to `_`.
 
 `sizes` sets the number of rows for each behavior. Equal numbers balance the batch, even
 if some behaviors are rare. When a behavior has fewer rows than its size, the draw
@@ -165,50 +164,56 @@ rarest behavior in the smallest training part of step 4. Here, such a part is on
 with 60 rows of each behavior.
 
 For a mutual behavior, draw from
-`dataset.with_selection(dataset.actors, include_recipients=True)` in place of `dataset`.
-The selection leaves out the rows toward animals that are not among the actors of the
-dataset, here half of the train side. In step 4, the training part of each fold then
-needs at least two animals of the same session, more than in this example. You do not
-need the selection if whole groups stay on one side.
-
-The last lines of the block draw one batch, to check the function. The later steps do
-not need this batch.
+`train.with_selection(train.actors, include_recipients=True)` in place of `train`, and in
+step 4 from the same selection of `dataset`. The selection leaves out the rows toward
+animals that are not among the actors of the dataset, here half of the train side. In
+step 4, the training part of each fold then needs at least two animals of the same
+session, more than in this example. You do not need the selection if whole groups stay on
+one side.
 
 ```python
 sizes = {"background": 60, "approach": 60, "following": 60, "attack": 60}
 
+(X, y, cfg), _ = train.sampler(random_state=0).sample_by_categories(
+    sizes, extractor, background="background"
+)
+print(X.shape)  # (240, 151), float64
+print(y.shape)  # (240,), uint8 codes of the categories in cfg
+```
 
+### 3. Classifier (`classifier.fit`)
+
+`X` and `y` are NumPy arrays. Train a classifier of scikit-learn with them as usual:
+
+```python
+from sklearn.ensemble import RandomForestClassifier
+
+classifier = RandomForestClassifier(random_state=0)
+classifier.fit(X, y)
+```
+
+This classifier can predict new animals. Step 4 estimates its performance, and step 5
+replaces steps 2 and 3 by one call.
+
+Other classifiers also work if they have the methods `fit`, `predict_proba`, `get_params`
+and `set_params` and the parameter `random_state`. `ensure_valid_classifier` from
+`vassi.containers.protocols` checks this. A bare `sklearn.pipeline.Pipeline` does not have
+`random_state`. Wrap it in a classifier that takes `random_state` and passes it to the
+random step of the pipeline.
+
+### 4. Cross-validation on the train side (`k_fold_predict`)
+
+The cross-validation repeats steps 2 and 3 with different train animals. It therefore
+takes the draw as a function and calls it with the animals to train on. `sampling_fn`
+contains the draw of step 2, with `dataset` in place of `train`:
+
+```python
 def sampling_fn(dataset, extractor, *, random_state=None):
     drawn, _ = dataset.sampler(random_state=random_state).sample_by_categories(
         sizes, extractor, background="background"
     )
     return drawn  # features, labels and config
-
-
-X, y, cfg = sampling_fn(train, extractor, random_state=0)
-print(X.shape)  # (240, 151), float64
-print(y.shape)  # (240,), uint8 codes of the categories in cfg
 ```
-
-### 3. Classifier (`ensure_valid_classifier`)
-
-`ensure_valid_classifier` checks that the classifier has the methods of the `Classifier`
-interface (`fit`, `predict_proba`, `get_params` and `set_params`) and the parameter
-`random_state`. Steps 4 and 5 train copies of the classifier and give each copy a new
-`random_state`. `classifier` itself is not trained.
-
-A bare `sklearn.pipeline.Pipeline` does not have `random_state`. Wrap it in a classifier
-that takes `random_state` and passes it to the random step of the pipeline.
-
-```python
-from sklearn.ensemble import RandomForestClassifier
-
-from vassi.containers.protocols import ensure_valid_classifier
-
-classifier = ensure_valid_classifier(RandomForestClassifier())
-```
-
-### 4. Cross-validation on the train side (`k_fold_predict`)
 
 `k_fold_predict(k, model, extractor, sampling_fn, *, group_by=, balance_sample_weights=,
 random_state=)` divides the train actors into `k` folds. For each fold, it fits a copy
@@ -218,9 +223,8 @@ without it. The call returns these out-of-fold predictions as an
 `AnnotatedPredictedDataset`. Their macro-F1, the mean of the F1 scores of all
 categories, is `discretize().f1_score_timestamps().mean()`.
 
-Steps 1 and 2 also apply within the folds. Pass `group_by` to keep each rat in one fold.
-`sampling_fn` draws the training batch of a fold. Its argument `dataset` then contains
-the actors of the other folds.
+Pass `group_by` to keep each rat in one fold, as in step 1. Each copy of the classifier gets
+a new `random_state`. `classifier` itself is not changed.
 
 `k` can be at most the number of blocks. The two train rats allow two folds, and each
 model is trained on one rat only. `balance_sample_weights` is `True` by default. Each
@@ -251,10 +255,12 @@ draw uses this seed, the same integer gives the same estimate again.
 
 ### 5. Model for the test side (`AnnotatedDataset.fit`)
 
-The cross-validation does not return the models of its folds. `fit` trains one model on
-the whole train side, in the same way as in a fold. It calls `sampling_fn` once, weights
-the drawn rows, and fits a copy of the classifier to them. With the sizes of step 2, the
-batch has 240 rows as in each fold, now from both rats.
+The cross-validation does not return the models of its folds. `train.fit` trains one model
+on the whole train side. Like steps 2 and 3, it draws a batch and calls the method `fit`
+of a classifier, here a copy of `classifier`. The result is equivalent to the classifier
+of step 3. Only the random seeds differ, because `train.fit` derives one for the draw and
+one for the classifier from its `random_state`. If the batch is not balanced, `train.fit`
+also passes weights to the classifier, as `k_fold_predict` does ("Weights for the rows").
 
 The estimate of step 4 applies only to a model that is trained in the same way. Pass the
 classifier, the extractor and the sampling function of step 4, and the same

@@ -73,7 +73,10 @@ Features
 A kernel computes :mod:`features <vassi.postural_features.common>` for every timestamp.
 The features here are the distance between the two animals and the speed of the actor.
 With ``windows=[-3]``, the speed is computed over a :term:`window <Window>` of three
-timestamps, from the one before to the one after. ``[3]`` gives the same speed.
+timestamps. It is the distance between the positions one timestamp before and one
+timestamp after, divided by the two timesteps between them. The minus sign sets the
+direction of time. The distance is the same in both directions, and ``[3]`` gives the
+same speed.
 :class:`~vassi.containers.sampling.KernelExtractor` sets which column of the tracks the
 kernel reads for each of the two animals. :doc:`guides/feature_config` builds a larger
 kernel.
@@ -114,37 +117,30 @@ the block that stays together. Here, each cage is a separate block.
 Training
 --------
 
-The function ``sampling_fn`` draws the timestamps for the training, here the same number
-for each category. ``dataset.sampler()`` returns a
-:class:`~vassi.containers.sampling.Sampler`. :doc:`guides/sampling` describes its other
-draws.
-
-.. code-block:: python
-
-   def sampling_fn(dataset, extractor, *, random_state=None):
-       drawn, _ = dataset.sampler(random_state=random_state).sample_by_categories(
-           {"background": 8, "approach": 8}, extractor
-       )
-       return drawn
-
-:meth:`~vassi.containers.dataset.AnnotatedDataset.fit` calls the function with the train
-side and trains a copy of the classifier on the drawn timestamps. It returns the trained
-model and the categories. You can use any classifier with the methods of
-:class:`~vassi.containers.protocols.Classifier` and a parameter ``random_state``. By
-default, its method ``fit`` also has to accept weights for the timestamps as
-``sample_weight``. If it does not, pass ``balance_sample_weights=False`` to
-``train.fit``.
+``train.sampler()`` returns a :class:`~vassi.containers.sampling.Sampler`, which draws
+timestamps for the training, here the same number for each category. ``X`` contains the
+features of each drawn timestamp, and ``y`` its label. ``categories`` has the names of the
+labels. Train a classifier of scikit-learn with ``X`` and ``y`` as usual. The last element
+of the draw is a sampler without the drawn timestamps, which the script does not need.
+:doc:`guides/sampling` describes other draws.
 
 .. code-block:: python
 
    from sklearn.ensemble import RandomForestClassifier
 
-   model, categories = train.fit(
-       RandomForestClassifier(), extractor, sampling_fn, random_state=0
+   (X, y, categories), _ = train.sampler(random_state=0).sample_by_categories(
+       {"background": 8, "approach": 8}, extractor
    )
+   model = RandomForestClassifier(random_state=0)
+   model.fit(X, y)
+
+Classifiers of other packages also work if they have the methods of
+:class:`~vassi.containers.protocols.Classifier`, for example ``XGBClassifier`` of XGBoost.
 
 A cross-validation estimates the performance of the classifier on new animals, without
-the test animals. It takes the same function, see :doc:`guides/training_a_classifier`.
+the test animals. It repeats the draw and the training with different animals.
+:doc:`guides/training_a_classifier` cross-validates a classifier and combines the draw and
+the training in one call.
 
 Predictions and evaluation
 --------------------------

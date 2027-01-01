@@ -1244,8 +1244,6 @@ def test_training_a_classifier_runs(trained: dict[str, object]) -> None:
     assert _animals(train) | _animals(test) == set(RATS)
     assert not _animals(train) & _animals(test)
     assert _counts(names["y"]) == [60, 60, 60, 60]
-    # copies are trained
-    assert not hasattr(names["classifier"], "classes_")
     for config in (names["cfg"], names["final_cfg"]):
         assert isinstance(config, CategoryConfig)
         assert config.categories == ETHOGRAM
@@ -1262,11 +1260,12 @@ def test_every_model_is_trained_on_the_same_number_of_rows_of_its_animals(
     arena: Path, trained: dict[str, object]
 ) -> None:
     draws: list[tuple[AnnotatedDataset, _Drawn]] = []
+    given = {**trained, "sampling_fn": _recorded(trained["sampling_fn"], draws)}
+    _definition, cross_validation = _blocks("training_a_classifier", "4. Cross")
+    exec(cross_validation, given)
     with chdir(arena):
         _ = _run(
-            "training_a_classifier",
-            {**trained, "sampling_fn": _recorded(trained["sampling_fn"], draws)},
-            sections=["4. Cross-validation", "5. Model", "New recordings"],
+            "training_a_classifier", given, sections=["5. Model", "New recordings"]
         )
     # the folds for the probabilities of another model are those of step 4
     folds = cast(
@@ -1278,6 +1277,27 @@ def test_every_model_is_trained_on_the_same_number_of_rows_of_its_animals(
     assert [(dataset.actors, _counts(y)) for dataset, (_, y, _) in draws] == [
         (dataset.actors, [60, 60, 60, 60]) for dataset in fitted
     ]
+
+
+def test_fit_gives_the_model_of_a_draw_and_the_classifier(
+    trained: dict[str, object],
+) -> None:
+    """Steps 2 and 3 of `training_a_classifier` give the model of step 5."""
+    train = cast(AnnotatedDataset, trained["train"])
+    extractor = cast(BaseExtractor, trained["extractor"])
+    draws: list[tuple[AnnotatedDataset, _Drawn]] = []
+    sampling_fn = _recorded(trained["sampling_fn"], draws)
+    model, _ = train.fit(
+        RandomForestClassifier(n_estimators=10), extractor, sampling_fn, random_state=0
+    )
+    ((_, (features, labels, _)),) = draws
+    # `fit` derives the seed, and the weights of the balanced rows are 1
+    own = RandomForestClassifier(
+        n_estimators=10, random_state=model.get_params()["random_state"]
+    ).fit(features, labels)
+    np.testing.assert_array_equal(
+        own.predict_proba(features), model.predict_proba(features)
+    )
 
 
 def test_a_classifier_without_weights_is_trained_with_a_changed_argument(
@@ -1752,7 +1772,7 @@ def test_rows_toward_a_held_out_rat_give_away_labels_alike_in_both_directions(
 
     def select(dataset: AnnotatedDataset) -> AnnotatedDataset:
         selected = _prose_call(
-            "training_a_classifier", "dataset.with_selection(", {"dataset": dataset}
+            "training_a_classifier", "train.with_selection(", {"train": dataset}
         )
         assert isinstance(selected, AnnotatedDataset)
         return selected
