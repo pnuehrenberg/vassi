@@ -1,5 +1,6 @@
 //! The graph of an expression, and what follows from it before it is lowered.
 
+pub(crate) mod depth;
 pub mod names;
 mod node;
 pub(crate) mod time_span;

@@ -16,10 +16,13 @@ use crate::kernel::{
     compile_with_caches,
 };
 use crate::logical::LogicalNode;
+use crate::logical::depth::{checked_depth, depth, with_stack_of};
 
 /// A failure while building a kernel.
 #[derive(Debug)]
 pub(crate) enum KernelBuildError {
+    /// The logical graph is too deep.
+    Depth(String),
     /// Lowering the logical graph to an `OpNode` tree failed.
     Compile(CompileError),
     /// Generating native code from the lowered tree failed.
@@ -29,6 +32,7 @@ pub(crate) enum KernelBuildError {
 impl std::fmt::Display for KernelBuildError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            KernelBuildError::Depth(message) => f.write_str(message),
             KernelBuildError::Compile(err) => err.fmt(f),
             KernelBuildError::Jit(err) => err.fmt(f),
         }
@@ -38,6 +42,7 @@ impl std::fmt::Display for KernelBuildError {
 impl From<KernelBuildError> for CompileError {
     fn from(err: KernelBuildError) -> Self {
         match err {
+            KernelBuildError::Depth(message) => CompileError::Jit(message),
             KernelBuildError::Compile(err) => err,
             KernelBuildError::Jit(err) => CompileError::from(err),
         }
@@ -45,7 +50,7 @@ impl From<KernelBuildError> for CompileError {
 }
 
 /// A kernel type that [`build_kernel`] can make, with or without caches.
-pub(crate) trait BuildableKernel: Sized {
+pub(crate) trait BuildableKernel: Sized + Send {
     /// Build from a graph with caches, lowered by `compile_with_caches`.
     fn cached(
         compiled: CompiledExpression,
@@ -123,16 +128,29 @@ impl BuildableKernel for StaticKernel {
 pub(crate) fn build_kernel<K: BuildableKernel>(
     ast: Arc<LogicalNode>,
 ) -> Result<K, KernelBuildError> {
-    let node = eliminate_common_subexpressions(&ast);
-    let ctx = CompileContext::from_ast(&node);
+    lower(&ast, |node| {
+        let ctx = CompileContext::from_ast(node);
 
-    if has_cache_nodes(&node) {
-        let compiled = compile_with_caches(&node, &ctx).map_err(KernelBuildError::Compile)?;
-        K::cached(compiled, &ctx, ast).map_err(KernelBuildError::Jit)
-    } else {
-        let compiled = compile(&node, &ctx).map_err(KernelBuildError::Compile)?;
-        K::uncached(compiled, &ctx, ast).map_err(KernelBuildError::Jit)
-    }
+        if has_cache_nodes(node) {
+            let compiled = compile_with_caches(node, &ctx).map_err(KernelBuildError::Compile)?;
+            K::cached(compiled, &ctx, Arc::clone(&ast)).map_err(KernelBuildError::Jit)
+        } else {
+            let compiled = compile(node, &ctx).map_err(KernelBuildError::Compile)?;
+            K::uncached(compiled, &ctx, Arc::clone(&ast)).map_err(KernelBuildError::Jit)
+        }
+    })?
+}
+
+/// Run `walk` on `ast` after the elimination pass, on a stack that fits the graph.
+pub(crate) fn lower<R: Send>(
+    ast: &Arc<LogicalNode>,
+    walk: impl FnOnce(&Arc<LogicalNode>) -> R + Send,
+) -> Result<R, KernelBuildError> {
+    let _ = checked_depth(ast).map_err(KernelBuildError::Depth)?;
+    let node = eliminate_common_subexpressions(ast);
+    // `walk` owns the new graph, because its deletion needs the same stack.
+    with_stack_of(depth(&node), move || walk(&node))
+        .map_err(|message| KernelBuildError::Compile(CompileError::Jit(message)))
 }
 
 #[cfg(test)]

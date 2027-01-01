@@ -23,12 +23,10 @@ use crate::logical::LogicalNode;
 /// [`admit::choose`] decides what is worth a cache, and [`rewrite::substitute`]
 /// puts it in place. A graph with nothing to cache comes back as the same `Arc`.
 ///
-/// The callers are [`build_kernel`] for every kernel, and
-/// `ConfigInterpreter::count_slots` for the cost of a config. Both call it before
-/// `CompileContext::from_ast` and `has_cache_nodes`, which have to see the caches
-/// it adds.
+/// [`lower`] calls it before `CompileContext::from_ast` and `has_cache_nodes`, which have
+/// to see the caches it adds.
 ///
-/// [`build_kernel`]: crate::kernel::build::build_kernel
+/// [`lower`]: crate::kernel::build::lower
 pub(crate) fn eliminate_common_subexpressions(root: &Arc<LogicalNode>) -> Arc<LogicalNode> {
     rewrite::substitute(root, &admit::choose(root))
 }

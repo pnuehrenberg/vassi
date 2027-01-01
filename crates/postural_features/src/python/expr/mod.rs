@@ -17,7 +17,7 @@ pub use vector::{ShiftedVector, StaticVector, Vector};
 
 use std::sync::Arc;
 
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyInt, PySlice, PyString};
 use pyo3::{Borrowed, PyClass};
@@ -28,9 +28,8 @@ use crate::layout::{
     Layout, SelectTerm, SliceBounds, layout_over, resolve_select_terms, select_sub_layout,
     select_term_type_error, slice_select_terms,
 };
-use crate::logical::names;
 use crate::logical::{
-    ABSOLUTE_DIM_OF_SCALAR, CacheReferencer, LogicalNode, LogicalNodeExt, ReduceOp,
+    ABSOLUTE_DIM_OF_SCALAR, CacheReferencer, LogicalNode, LogicalNodeExt, ReduceOp, names,
 };
 use crate::primitives::{BroadcastMode, FillMode, OpType, below_minimum};
 
@@ -1074,7 +1073,11 @@ fn kernel_build_message(err: &KernelBuildError) -> String {
 }
 
 fn kernel_build_err(err: KernelBuildError) -> PyErr {
-    pyo3::exceptions::PyRuntimeError::new_err(kernel_build_message(&err))
+    let message = kernel_build_message(&err);
+    match err {
+        KernelBuildError::Depth(_) => PyValueError::new_err(message),
+        _ => PyRuntimeError::new_err(message),
+    }
 }
 
 fn compile_static_node(node: &LogicalNode) -> PyResult<Py<PyStaticKernel>> {

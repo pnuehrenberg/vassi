@@ -1,5 +1,6 @@
 //! The nodes of an expression, as it was written.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::layout::{Layout, select_index_out_of_bounds};
@@ -444,6 +445,20 @@ impl LogicalNode {
             | Self::BinaryReduce { left, right, .. }
             | Self::Concatenate { left, right, .. } => Children::Binary(left, right),
         }
+    }
+
+    /// This node and the nodes below it. A node with several references is there once.
+    pub(crate) fn distinct_nodes(&self) -> Vec<&LogicalNode> {
+        let mut visited: HashSet<*const LogicalNode> = HashSet::new();
+        let mut nodes = Vec::new();
+        let mut worklist = vec![self];
+        while let Some(node) = worklist.pop() {
+            if visited.insert(node) {
+                nodes.push(node);
+                worklist.extend(node.children().iter().map(Arc::as_ref));
+            }
+        }
+        nodes
     }
 
     /// Make a node with two operands and the cardinality of their broadcast.

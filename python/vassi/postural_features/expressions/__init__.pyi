@@ -202,6 +202,9 @@ class Expression:
         Raises:
             ValueError: If ``depth``, ``max_args`` or ``max_reduce_args`` is
                 negative.
+            ValueError: If the expression is a chain of more than 2,500 operations,
+                which :meth:`~vassi.postural_features.expressions.Expression.compile`
+                refuses as well.
 
         Example:
             >>> from vassi.doc_fixtures.postural_features import layout_three_keypoints
@@ -358,6 +361,10 @@ class Expression:
                 :meth:`~vassi.postural_features.expressions.temporal.ShiftedVector.divide_dt`
                 would divide by a time of zero, or if it follows a reduction of
                 features with different times.
+            ValueError: If the expression is a chain of more than 2,500 operations,
+                as ``x = x.concatenate(y)`` in a loop makes it. Collect the
+                features in a list and pass it to
+                :func:`~vassi.postural_features.concatenate`.
 
         Example:
             >>> from vassi.doc_fixtures.postural_features import layout_three_keypoints

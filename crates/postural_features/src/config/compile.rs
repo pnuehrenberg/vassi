@@ -3,8 +3,7 @@
 use std::sync::Arc;
 
 use crate::kernel::CompileContext;
-use crate::kernel::build::{KernelBuildError, build_kernel};
-use crate::kernel::cse::eliminate_common_subexpressions;
+use crate::kernel::build::{KernelBuildError, build_kernel, lower};
 use crate::kernel::slots::{SlotCountError, slot_counts_of};
 use crate::logical::LogicalNode;
 use crate::physical::SlotCounts;
@@ -44,10 +43,11 @@ impl ConfigInterpreter {
     /// written. The counts come from the graph that is compiled.
     pub fn into_config_info(self) -> Result<ConfigInfo, ConfigError> {
         let (_, expr_val) = self.ensure_single_compile()?;
+        // First, because it refuses a graph that is too deep for the other steps.
+        let counts = self.count_slots(&expr_val.node)?;
         let ctx = CompileContext::from_ast(&expr_val.node);
         let dimensionality = expr_val.ty.geom.dimensionality();
         let names = crate::logical::names::derive_names(&expr_val.node, 4, 4).unwrap_or_default();
-        let counts = self.count_slots(&expr_val.node)?;
         Ok(ConfigInfo {
             num_features: expr_val.node.cardinality(),
             dimensionality,
@@ -64,13 +64,14 @@ impl ConfigInterpreter {
 
     /// Count what the graph compiles to after the elimination pass.
     fn count_slots(&self, node: &Arc<LogicalNode>) -> Result<SlotCounts, ConfigError> {
-        let node = eliminate_common_subexpressions(node);
-        let ctx = CompileContext::from_ast(&node);
-        slot_counts_of(&node, &ctx).map_err(|err| {
-            let message = match err {
+        lower(node, |node| {
+            slot_counts_of(node, &CompileContext::from_ast(node)).map_err(|err| match err {
                 SlotCountError::Compile(e) => e.to_string(),
                 SlotCountError::Overflow(e) => e.to_string(),
-            };
+            })
+        })
+        .unwrap_or_else(|err| Err(err.to_string()))
+        .map_err(|message| {
             ConfigError::new(ConfigErrorKind::Compilation(message), &self.source_name)
         })
     }

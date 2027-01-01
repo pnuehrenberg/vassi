@@ -233,29 +233,16 @@ struct CacheNamer {
 impl CacheNamer {
     /// A namer that avoids every cache name in `root`.
     fn over(root: &Arc<LogicalNode>) -> Self {
-        let mut taken: HashSet<String> = HashSet::new();
-        let mut visited: HashSet<*const LogicalNode> = HashSet::new();
-        let mut worklist = vec![Arc::clone(root)];
-
-        while let Some(node) = worklist.pop() {
-            if !visited.insert(Arc::as_ptr(&node)) {
-                continue;
-            }
-            if let LogicalNode::Cache { name, .. } | LogicalNode::CacheLoad { name, .. } =
-                node.as_ref()
-            {
-                taken.insert(name.clone());
-            }
-            match node.children() {
-                Children::Leaf => {}
-                Children::Unary(child) => worklist.push(Arc::clone(child)),
-                Children::Binary(left, right) => {
-                    worklist.push(Arc::clone(left));
-                    worklist.push(Arc::clone(right));
+        let taken = root
+            .distinct_nodes()
+            .into_iter()
+            .filter_map(|node| match node {
+                LogicalNode::Cache { name, .. } | LogicalNode::CacheLoad { name, .. } => {
+                    Some(name.clone())
                 }
-            }
-        }
-
+                _ => None,
+            })
+            .collect();
         Self {
             taken,
             next_index: 0,
@@ -296,14 +283,6 @@ mod tests {
             LogicalNode::Cache { name, .. } => name.clone(),
             other => panic!("expected a Cache node, got {other:?}"),
         }
-    }
-
-    /// How many distinct allocations `root` reaches. A rebuild that duplicates a
-    /// shared subtree has more of them for the same tree of references.
-    fn distinct_nodes(root: &Arc<LogicalNode>) -> usize {
-        let mut count = 0usize;
-        testing::for_each_distinct_node(root, |_| count += 1);
-        count
     }
 
     /// Every generated cache name in walk order, which shows the candidate that got
@@ -368,11 +347,11 @@ mod tests {
         let chosen = choose(&graph);
         assert_eq!(chosen.len(), 1, "only `big` is admissible here");
 
-        let before = distinct_nodes(&graph);
+        let before = graph.distinct_nodes().len();
         let out = substitute(&graph, &chosen);
 
         assert_eq!(
-            distinct_nodes(&out),
+            out.distinct_nodes().len(),
             before + 1,
             "one new Cache, every other allocation reused or replaced one for one",
         );

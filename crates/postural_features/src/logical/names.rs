@@ -13,6 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Arc;
 
+use super::depth::{checked_depth, with_stack_of};
 use super::node::{LogicalNode, ReduceOp};
 use super::time_span::{Span, feature_spans};
 use crate::layout::Layout;
@@ -190,9 +191,11 @@ fn derive_with_budget(
     max_args: usize,
     max_reduce_args: usize,
 ) -> Result<Vec<String>, String> {
-    let ctx = build_context(node, budget, max_args, max_reduce_args)?;
-    let terms = derive_inner(node, &ctx, budget)?;
-    Ok(terms.into_iter().map(|term| term.text).collect())
+    with_stack_of(checked_depth(node)?, || {
+        let ctx = build_context(node, budget, max_args, max_reduce_args)?;
+        let terms = derive_inner(node, &ctx, budget)?;
+        Ok(terms.into_iter().map(|term| term.text).collect())
+    })?
 }
 
 // =========================================================================

@@ -8,7 +8,7 @@
 //! body, and no test computes them.
 #![allow(dead_code)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use ndarray::{Array2, Array3};
@@ -18,7 +18,7 @@ use crate::builder::{
 };
 use crate::kernel::CompileContext;
 use crate::kernel::slots::slot_counts_of;
-use crate::logical::{Children, LogicalNode};
+use crate::logical::LogicalNode;
 use crate::primitives::{BroadcastMode, FillMode};
 use crate::types::{Point, Scalar, Static, Temporal, Unshifted};
 
@@ -362,78 +362,42 @@ pub(crate) fn instructions_for(graph: &Arc<LogicalNode>) -> usize {
         .instructions
 }
 
-/// Visit every distinct allocation reachable from `root` once.
-pub(crate) fn for_each_distinct_node(
-    root: &Arc<LogicalNode>,
-    mut visit: impl FnMut(&Arc<LogicalNode>),
-) {
-    let mut seen: HashSet<*const LogicalNode> = HashSet::new();
-    let mut worklist: Vec<Arc<LogicalNode>> = vec![Arc::clone(root)];
-    while let Some(node) = worklist.pop() {
-        if !seen.insert(Arc::as_ptr(&node)) {
-            continue;
-        }
-        visit(&node);
-        match node.children() {
-            Children::Leaf => {}
-            Children::Unary(child) => worklist.push(Arc::clone(child)),
-            Children::Binary(left, right) => {
-                worklist.push(Arc::clone(left));
-                worklist.push(Arc::clone(right));
-            }
-        }
-    }
-}
-
 /// How many nodes have more than one parent edge. A node below a shared ancestor
 /// has one parent edge and does not count.
 pub(crate) fn distinct_reused_subexpressions(root: &Arc<LogicalNode>) -> usize {
     let mut parent_edges: HashMap<*const LogicalNode, usize> = HashMap::new();
-    for_each_distinct_node(root, |node| {
-        let mut count_edge = |child: &Arc<LogicalNode>| {
+    for node in root.distinct_nodes() {
+        for child in node.children().iter() {
             *parent_edges.entry(Arc::as_ptr(child)).or_default() += 1;
-        };
-        match node.children() {
-            Children::Leaf => {}
-            Children::Unary(child) => count_edge(child),
-            Children::Binary(left, right) => {
-                count_edge(left);
-                count_edge(right);
-            }
         }
-    });
+    }
     parent_edges.values().filter(|&&edges| edges > 1).count()
 }
 
 /// Every distinct `Cache` node reachable from `root`, one per definition.
 pub(crate) fn collect_cache_arcs(root: &Arc<LogicalNode>) -> Vec<Arc<LogicalNode>> {
     let mut caches: Vec<Arc<LogicalNode>> = Vec::new();
-    for_each_distinct_node(root, |node| {
-        if matches!(node.as_ref(), LogicalNode::Cache { .. }) {
+    let mut collect = |node: &Arc<LogicalNode>| {
+        let is_cache = matches!(node.as_ref(), LogicalNode::Cache { .. });
+        if is_cache && !caches.iter().any(|known| Arc::ptr_eq(known, node)) {
             caches.push(Arc::clone(node));
         }
-    });
+    };
+    collect(root);
+    for node in root.distinct_nodes() {
+        node.children().iter().for_each(&mut collect);
+    }
     caches
 }
 
 /// How many parent edges in `root` point at a `Cache` node.
 pub(crate) fn count_cache_reference_edges(root: &Arc<LogicalNode>) -> usize {
     let mut count = 0usize;
-    for_each_distinct_node(root, |node| {
-        let mut count_edge = |child: &Arc<LogicalNode>| {
-            if matches!(child.as_ref(), LogicalNode::Cache { .. }) {
-                count += 1;
-            }
-        };
-        match node.children() {
-            Children::Leaf => {}
-            Children::Unary(child) => count_edge(child),
-            Children::Binary(left, right) => {
-                count_edge(left);
-                count_edge(right);
-            }
+    for node in root.distinct_nodes() {
+        for child in node.children().iter() {
+            count += usize::from(matches!(child.as_ref(), LogicalNode::Cache { .. }));
         }
-    });
+    }
     count
 }
 
