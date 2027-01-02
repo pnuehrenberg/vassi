@@ -196,8 +196,9 @@ def build_extractor(params):
 ```
 
 The second one returns the sampling function from step 4 of `training_a_classifier.md`,
-with the number of background rows of the trial. For a mutual behavior, draw from the
-selection in step 2 of that guide.
+with the number of background rows of the trial. For a mutual behavior, draw from
+`dataset.with_selection(dataset.actors, include_recipients=True)` in place of `dataset`
+(step 2 of that guide).
 
 ```python
 def build_sampling_fn(params):

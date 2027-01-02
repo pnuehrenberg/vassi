@@ -583,9 +583,10 @@ class NeighborExtractor(BaseExtractor):
         [[1.0, 2.0], [1.0, 1.0], [1.0, 2.0]]
 
     Warning:
-        Individuals of the test side of a split can be neighbors in rows of the
-        train side. If features and labels are the same in both directions, the
-        test score is too high. To keep all neighbors on one side, pass a
+        Individuals of the test side of a split can be neighbors in samples of
+        the train side. If features and labels are the same in both directions, this
+        :term:`leakage <Leakage>` of labels between the two sides makes the test
+        score too high. To keep all neighbors on one side, pass a
         :class:`~vassi.containers.scoping.grouping_scope.Group` as ``group_by``. It
         maps groups that share animals to the same block, and every other group
         to a block of its own.

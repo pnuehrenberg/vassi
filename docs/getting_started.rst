@@ -120,8 +120,8 @@ Training
 ``train.sampler()`` returns a :class:`~vassi.containers.sampling.Sampler`, which draws
 timestamps for the training, here the same number for each category. ``X`` contains the
 features of each drawn timestamp, and ``y`` its label. ``categories`` has the names of the
-labels. Train a classifier of scikit-learn with ``X`` and ``y`` as usual. The last element
-of the draw is a sampler without the drawn timestamps, which the script does not need.
+labels. Train a classifier of scikit-learn with ``X`` and ``y``. The last element of the
+result is a sampler without the drawn timestamps. The script does not need it.
 :doc:`guides/sampling` describes other draws.
 
 .. code-block:: python

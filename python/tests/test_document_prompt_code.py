@@ -1285,6 +1285,15 @@ def test_fit_gives_the_model_of_a_draw_and_the_classifier(
     """Steps 2 and 3 of `training_a_classifier` give the model of step 5."""
     train = cast(AnnotatedDataset, trained["train"])
     extractor = cast(BaseExtractor, trained["extractor"])
+    drawn, codes, _ = cast(_SamplingFn, trained["sampling_fn"])(
+        train, extractor, random_state=0
+    )
+    np.testing.assert_array_equal(drawn, trained["X"])
+    np.testing.assert_array_equal(codes, trained["y"])
+    np.testing.assert_array_equal(
+        cast(RandomForestClassifier, trained["classifier"]).predict_proba(drawn),
+        RandomForestClassifier(random_state=0).fit(drawn, codes).predict_proba(drawn),
+    )
     draws: list[tuple[AnnotatedDataset, _Drawn]] = []
     sampling_fn = _recorded(trained["sampling_fn"], draws)
     model, _ = train.fit(

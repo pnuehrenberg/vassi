@@ -689,11 +689,12 @@ class MultiTargetDataset:
 
         In a dataset of :term:`dyads <Dyad>`, ordered pairs of an actor and a
         recipient, the actor decides in which fold a dyad is. A held-out
-        individual can therefore still be the recipient in training rows. If
+        individual can therefore still be the recipient in training samples. If
         features and labels are the same in both directions, for example the
-        distance and a mutual contact, the training rows of ``(1, 0)`` are
-        nearly copies of the held-out rows of ``(0, 1)``, and the scores are too
-        high. A
+        distance and a mutual contact, the training samples of ``(1, 0)``
+        are nearly copies of the held-out samples of ``(0, 1)``. This
+        :term:`leakage <Leakage>` of labels between the two sides makes the
+        scores too high. A
         :class:`~vassi.containers.scoping.grouping_scope.Actor` scope does not prevent
         this. Pass a :class:`~vassi.containers.scoping.grouping_scope.Group` that maps
         each group to a different block as ``group_by`` to keep whole groups in
@@ -708,7 +709,7 @@ class MultiTargetDataset:
         folds were fitted.
 
         With a :class:`~vassi.containers.sampling.NeighborExtractor`, a held-out
-        individual can be a neighbor in training rows, for individuals and for
+        individual can be a neighbor in training samples, for individuals and for
         dyads. Only ``group_by`` with a
         :class:`~vassi.containers.scoping.grouping_scope.Group` keeps all neighbors in
         one fold.

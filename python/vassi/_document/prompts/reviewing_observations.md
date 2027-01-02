@@ -242,7 +242,7 @@ In this section, only `session_01` is annotated at first, and `session_02` is ne
 tracks of both have to be in one file, here `rats.arrow`. The code continues the script
 above with its `dataset`, its `category_config` and the first annotations, here
 `corrected` (`saved` after `vassi review`). It also uses `extractor`
-(`extraction_pipeline.md`), `test`, `classifier` and `sampling_fn`
+(`extraction_pipeline.md`), `test`, `sizes`, `classifier` and `sampling_fn`
 (`training_a_classifier.md`), and `label` and `choice` (`refining_predictions.md`).
 
 ### Predictions for the new session (`predict`)

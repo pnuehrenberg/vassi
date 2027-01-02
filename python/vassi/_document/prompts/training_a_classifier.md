@@ -85,18 +85,18 @@ before you train.
   behaviors and the metric. A search can compare numbers of background rows, with and
   without weights, together with the parameters of the model
   (`searching_for_settings.md`).
-- **Mutual behaviors.** Some behaviors count for both animals, for example huddling. The
-  label of a dyad is then the same as that of its reverse. A training row toward a test
-  animal gives away the label of the reverse dyad, which is a test row. The score can
-  then be far too high, an effect known as data leakage. Step 2 shows how to leave out
-  these rows.
+- **Mutual behaviors.** Some behaviors count for both animals, for example huddling. A
+  training sample toward a test animal can leak the label of the reverse dyad, if this
+  dyad is in the test set and both dyads share the same label at the same timestamp. The
+  leak also requires symmetric features, such as distances. This data leakage can make
+  the score far too high. Step 2 shows how to leave out these samples.
 - **Number of folds.** The `k` of step 4 can be at most the number of animals on the
   train side.
 - **Classifier.** Check whether its method `fit` accepts `sample_weight`, which the
   weights in steps 4 and 5 need. If it does not, pass `balance_sample_weights=False` in
   both.
-- **Random seeds.** Set `random_state` for the split, the cross-validation and the
-  training in step 5. The last two derive the seeds of the draws and the models from it.
+- **Random seeds.** Set `random_state` for the split and in steps 2 to 5. Steps 4 and 5
+  derive the seeds of their draws and models from it.
 
 ## A complete script
 
@@ -183,7 +183,7 @@ print(y.shape)  # (240,), uint8 codes of the categories in cfg
 
 ### 3. Classifier (`classifier.fit`)
 
-`X` and `y` are NumPy arrays. Train a classifier of scikit-learn with them as usual:
+`X` and `y` are NumPy arrays. Train a classifier of scikit-learn with them:
 
 ```python
 from sklearn.ensemble import RandomForestClassifier
@@ -192,14 +192,14 @@ classifier = RandomForestClassifier(random_state=0)
 classifier.fit(X, y)
 ```
 
-This classifier can predict new animals. Step 4 estimates its performance, and step 5
-replaces steps 2 and 3 by one call.
+This classifier can predict new animals. Step 4 estimates its performance. `train.fit` in
+step 5 does the draw and the training in one call.
 
-Other classifiers also work if they have the methods `fit`, `predict_proba`, `get_params`
-and `set_params` and the parameter `random_state`. `ensure_valid_classifier` from
-`vassi.containers.protocols` checks this. A bare `sklearn.pipeline.Pipeline` does not have
-`random_state`. Wrap it in a classifier that takes `random_state` and passes it to the
-random step of the pipeline.
+Steps 4 and 5 accept any classifier that has the methods `fit`, `predict_proba`,
+`get_params` and `set_params` and the parameter `random_state`. `ensure_valid_classifier`
+from `vassi.containers.protocols` checks this. A bare `sklearn.pipeline.Pipeline` does
+not have `random_state`. Wrap it in a classifier that takes `random_state` and passes it
+to the random step of the pipeline.
 
 ### 4. Cross-validation on the train side (`k_fold_predict`)
 
@@ -228,8 +228,8 @@ a new `random_state`. `classifier` itself is not changed.
 
 `k` can be at most the number of blocks. The two train rats allow two folds, and each
 model is trained on one rat only. `balance_sample_weights` is `True` by default. Each
-fold then fits its model with the weights that "Weights for the rows" describes. With
-the balanced batches here, this changes little.
+fold then fits its model with the weights that "Weights for the rows" describes. For the
+balanced batches here, all weights are 1.
 
 Every fold has to contain every category of the dataset's config, or the call raises an
 error before the first fit. If too few animals show a behavior, pass the others as
@@ -259,8 +259,9 @@ The cross-validation does not return the models of its folds. `train.fit` trains
 on the whole train side. Like steps 2 and 3, it draws a batch and calls the method `fit`
 of a classifier, here a copy of `classifier`. The result is equivalent to the classifier
 of step 3. Only the random seeds differ, because `train.fit` derives one for the draw and
-one for the classifier from its `random_state`. If the batch is not balanced, `train.fit`
-also passes weights to the classifier, as `k_fold_predict` does ("Weights for the rows").
+one for the classifier from its `random_state`. By default, `train.fit` also passes weights
+to the classifier, as `k_fold_predict` does ("Weights for the rows"). For a balanced
+batch, all weights are 1.
 
 The estimate of step 4 applies only to a model that is trained in the same way. Pass the
 classifier, the extractor and the sampling function of step 4, and the same
@@ -310,9 +311,9 @@ The script above works without them.
 ### Weights for the rows (`balance_sample_weights`)
 
 Weights are the alternative to a balanced draw. Draw the rows in proportion to how often
-the behaviors occur. By default, `k_fold_predict` and `fit` weight the drawn rows, and
-every behavior then has the same total weight, as with the balanced `sample_weight` of
-scikit-learn. Choose one of the two corrections. The weights of a batch that is already
+the behaviors occur. By default, `k_fold_predict` and `train.fit` weight the drawn rows,
+and every behavior then has the same total weight, as with the balanced `sample_weight`
+of scikit-learn. Choose one of the two corrections. The weights of a batch that is already
 balanced are nearly equal and change little.
 
 The example draws all rows, with the size `1.0` for each behavior, and cross-validates
@@ -386,9 +387,9 @@ If you choose one of these options, use the same sampling function and the same
   at the end.
 - **Swapped labels after `predict`.** `predict` assigns the probability columns to the
   categories of `category_config` by position. A config with the same categories in
-  another order swaps the labels. Pass the config that `fit` returned with the model.
-  `k_fold_predict` does this for you, and `f1_score_timestamps` uses the config of the
-  predictions.
+  another order swaps the labels. Pass the config that `train.fit` returned with the
+  model. `k_fold_predict` does this for you, and `f1_score_timestamps` uses the config of
+  the predictions.
 - **`split(0.2)` for a test side of 20%.** `size` is the size of the train side. With
   `split(0.2)` you train on 20% of the actors.
 
@@ -397,15 +398,15 @@ If you choose one of these options, use the same sampling function and the same
 - **`ValueError: category '...' occurs only ...`.** Too few animals show the category for
   a split or for `k` folds. For folds, use fewer of them, or pass `categories` (step 4).
 - **`ValueError: fold ...: sampling_fn drew no row of '...'`.** The training part of the
-  fold does not have rows of this category. Only one animal shows it, for example. `fit`
-  raises the same error without the number of a fold.
+  fold does not have rows of this category. Only one animal shows it, for example.
+  `train.fit` raises the same error without the number of a fold.
 - **`TypeError: ... got an unexpected keyword argument 'sample_weight'`.** The classifier
   does not accept weights. Pass `balance_sample_weights=False` to `k_fold_predict` and
-  `fit`.
+  `train.fit`.
 - **`ValueError: the result of predict_proba has shape ..., expected ...`.** If the
   numbers of columns differ, the model was trained on other categories than those of the
-  `category_config` passed to `predict`. Pass the config that `fit` returned with the
-  model.
+  `category_config` passed to `predict`. Pass the config that `train.fit` returned with
+  the model.
 
 ## Related
 

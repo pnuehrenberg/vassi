@@ -105,6 +105,16 @@ of the reference link to their definition here.
        One division of the data into a training side and a test side in a
        :term:`k-fold experiment <K-fold experiment>`.
 
+   Leakage
+       Information about the labels of the test side in the training data, also called
+       data leakage. It makes the test score too high. In a dataset of
+       :term:`dyads <Dyad>`, a training sample toward a test animal can leak the label
+       of the reverse dyad, if this dyad is in the test set and both dyads share the same
+       label at the same :term:`timestamp <Timestamp>`. The leak also requires
+       symmetric :term:`features <Feature>`, such as distances. Labels can also leak if
+       timestamps of the same animal are on both sides, or if a test animal is a
+       :term:`neighbor <Neighbor>` in a training sample.
+
    K-fold experiment
        A cross-validation with k :term:`folds <Fold>`. In each fold, a classifier with
        the same settings is trained on one side and evaluated on the other. Each

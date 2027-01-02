@@ -479,9 +479,9 @@ idx_again, _ = annotated.sampler(random_state=0).where(
   a new sampler or the one from before the draw.
 - **A split of the drawn rows.**
   `sklearn.model_selection.train_test_split` on a drawn `(X, y)` puts timestamps of the
-  same actor on both sides, and the score is too high. You cannot split by animal later,
-  because `X` does not contain the ids of the actors. Split the dataset before you
-  sample.
+  same actor on both sides. This leakage makes the score too high. You cannot split by
+  animal later, because `X` does not contain the ids of the actors. Split the dataset
+  before you sample.
 
 ### Errors
 

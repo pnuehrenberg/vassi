@@ -456,11 +456,11 @@ print(X_around.shape)  # (1440, 232): 151 features of the dyad, 81 distances
 
 ### Training and test animals (`grouping_scope.Group`)
 
-A test animal can be a neighbor in the rows of a train animal, for individuals and for
-dyads. If features and labels are the same in both directions, the test score is then
-too high. Only a grouping by whole groups prevents this. Its mapping has to name every
-group of the dataset and no others. The function `by_group` therefore makes it for a
-given dataset:
+A test animal can be a neighbor in the samples of a train animal, for individuals and for
+dyads. If features and labels are the same in both directions, labels leak between the
+two sides, and the test score is too high. Only a grouping by whole groups prevents this.
+Its mapping has to name every group of the dataset and no others. The function `by_group`
+therefore makes it for a given dataset:
 
 ```python
 from vassi.containers.scoping import grouping_scope
