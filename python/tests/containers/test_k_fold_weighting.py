@@ -327,7 +327,7 @@ class TestCategoryCoverageGuard:
         model, _ = recording_classifier()
 
         with pytest.raises(
-            ValueError, match="^fold 1: sampling_fn drew no row of 'a'. "
+            ValueError, match="^fold 1: sampling_fn did not draw samples of 'a'. "
         ):
             _ = annotated.k_fold_predict(
                 2,
@@ -352,7 +352,7 @@ class TestCategoryCoverageGuard:
         model, fits = recording_classifier()
 
         with pytest.raises(
-            ValueError, match="^fold 1: sampling_fn drew no row of 'b'. "
+            ValueError, match="^fold 1: sampling_fn did not draw samples of 'b'. "
         ):
             _ = annotated.k_fold_predict(
                 2,

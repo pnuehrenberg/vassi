@@ -374,9 +374,9 @@ class TreeParams(Params):
   the category for a split or for `k` folds. For folds, use fewer of them, or pass
   `categories` (step 3). For a split, two animals have to show it. Leave the target out if
   only one does.
-- **`ValueError: fold ...: target "...": sampling_fn drew no row of ...`.** The training
-  part of the fold does not have samples of the category. Only one animal shows it, for
-  example. `fit` raises the same error without the number of a fold.
+- **`ValueError: fold ...: target "...": sampling_fn did not draw samples of ...`.** The
+  training part of the fold does not have samples of the category. Only one animal shows
+  it, for example. `fit` raises the same error without the number of a fold.
 - **`ValueError: the classifier takes no weight per label ...`**, or
   **`... takes no unlabeled samples ...`.** Wrap the classifier in
   `OneClassifierPerTarget`.

@@ -59,7 +59,11 @@ def _check_shapes(
     if y.ndim != 2 or y.shape[1] == 0:
         raise ValueError(f"y must have shape (n_samples, n_targets), got {y.shape}")
     if X.shape[0] != y.shape[0]:
-        raise ValueError(f"X has {X.shape[0]} rows and y has {y.shape[0]}")
+        msg = (
+            "X and y must have the same number of rows, one per sample, got"
+            f" {X.shape[0]} and {y.shape[0]}"
+        )
+        raise ValueError(msg)
     if sample_weight is not None and sample_weight.shape != y.shape:
         msg = (
             f"sample_weight must have the shape of y, {y.shape}, got"
@@ -82,19 +86,20 @@ def _check_target(
     valid = np.isfinite(weights) & (weights >= 0)
     if not valid.all():
         msg = (
-            f"target {target} has the weight {weights[~valid][0]} at a labeled row;"
-            " a weight must be finite and not negative"
+            f"target {target} has the weight {weights[~valid][0]} for a labeled sample."
+            " A weight must be finite and not negative"
         )
         raise ValueError(msg)
     used = np.unique(labels[weights > 0])
     if used.size == 0:
-        raise ValueError(f"target {target} has no labeled row with a positive weight")
+        msg = f"target {target} does not have a labeled sample with a positive weight"
+        raise ValueError(msg)
     n_categories = max(int(labels.max()) + 1, 2)
     for category in range(n_categories):
         if category >= used.size or used[category] != category:
             msg = (
-                f"target {target} has no labeled row with a positive weight for"
-                f" category {category}"
+                f"target {target} does not have a labeled sample of category {category}"
+                " with a positive weight"
             )
             raise ValueError(msg)
     return n_categories

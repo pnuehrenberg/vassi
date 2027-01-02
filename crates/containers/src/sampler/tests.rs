@@ -159,17 +159,18 @@ fn a_size_without_a_row_names_its_categories() {
         (
             &groom,
             Proportion::Count(0),
-            "the size 0 gives no row of 'groom', 3 can be drawn",
+            "the size 0 does not give a sample of 'groom'. Up to 3 samples can be drawn",
         ),
         (
             &both,
             Proportion::Fraction(0.01),
-            "the size 0.01 gives no row of 'approach' or 'groom', 6 can be drawn",
+            "the size 0.01 does not give a sample of 'approach' or 'groom'. Up to 6 samples can \
+             be drawn",
         ),
         (
             &groom,
             Proportion::Fraction(2.0),
-            "the fraction 2.0 of the rows of 'groom' is above 1",
+            "the fraction 2.0 of the samples of 'groom' is above 1",
         ),
     ] {
         let sizes = BTreeMap::from([

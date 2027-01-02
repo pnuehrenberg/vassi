@@ -264,11 +264,11 @@ def test_a_draw_without_a_category_fails_before_the_first_fit(
             folds = _folds(dataset, categories=categories, group_by=group_by, seed=seed)
             fold = 1 + [CHASER in test for _, test in folds].index(True)
             message = (
-                f"fold {fold}: {target}sampling_fn drew no row of 'chase'. Every draw"
-                " needs rows of all categories in the category_config that it returns."
-                " If the training data lack such rows, return labels and a"
-                " category_config without the category. In a cross-validation, do this"
-                " in every fold"
+                f"fold {fold}: {target}sampling_fn did not draw samples of 'chase'."
+                " Every draw needs samples of all categories in the category_config"
+                " that it returns. If the training data lack samples of a category,"
+                " return labels and a category_config without it. In a"
+                " cross-validation, do this in every fold"
             )
             fitted: list[int | None] = []
             with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
@@ -295,7 +295,7 @@ def test_every_draw_that_can_fail_comes_before_the_first_fit(
         apart += not any({CHASER, walker} <= test for _, test in folds)
         for undrawn in ("walk", "chase"):
             fitted: list[int | None] = []
-            with pytest.raises(ValueError, match="sampling_fn drew no row of"):
+            with pytest.raises(ValueError, match="sampling_fn did not draw samples of"):
                 _ = _cross_predict(
                     dataset, categories={}, seed=seed, undrawn=[undrawn], fitted=fitted
                 )

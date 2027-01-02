@@ -150,7 +150,7 @@ def category_sampling_counts(
         if category not in available:
             msg = (
                 f"available does not have the category {category!r}. It has to"
-                " contain the number of rows of every category in fractions."
+                " contain the number of samples of every category in fractions."
             )
             raise KeyError(msg)
         count = int(fraction * available[category])

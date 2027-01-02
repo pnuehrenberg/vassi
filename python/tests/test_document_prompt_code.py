@@ -1457,7 +1457,8 @@ def test_folds_of_several_targets_can_lack_a_rare_contact(
 
     # without a contact in the training samples, the fit raises an error
     without = rare.with_selection([(session, "rat_c") for session in SESSIONS])
-    with pytest.raises(ValueError, match='^target "contact": sampling_fn drew no row'):
+    message = '^target "contact": sampling_fn did not draw samples of '
+    with pytest.raises(ValueError, match=message):
         _ = without.fit(classifier, actor_keypoint_extractor(), sampling_fn)
 
 
@@ -1976,7 +1977,9 @@ def test_a_model_has_the_categories_of_its_training_samples(
         classifier = ensure_valid_classifier(DecisionTreeClassifier())
         return annotated.fit(classifier, extractor, draw, random_state=0)
 
-    with pytest.raises(ValueError, match="^sampling_fn drew no row of 'attack'"):
+    with pytest.raises(
+        ValueError, match="^sampling_fn did not draw samples of 'attack'"
+    ):
         _ = fit("background", "approach", "attack")
     model, config = fit("background", "approach")
     with pytest.raises(ValueError, match="^the result of predict_proba has shape "):

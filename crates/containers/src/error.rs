@@ -694,31 +694,37 @@ impl fmt::Display for Error {
                 "include_recipients=True reads recipients, which a dataset of individuals does \
                  not have"
             ),
-            Error::NoRowsLeft { rows: 0 } => write!(f, "the container has no rows to draw"),
+            Error::NoRowsLeft { rows: 0 } => {
+                write!(f, "the container does not have samples to draw")
+            }
             Error::NoRowsLeft { rows } => write!(
                 f,
-                "no row is left to draw, the sampler excludes all of the {rows} rows. \
+                "the sampler excludes all samples of the container, {rows} in total. \
                  Sampler.reset() removes the exclusions"
             ),
             Error::NoRowsInPool { rows: 0 } => write!(f, "pool is empty"),
             Error::NoRowsInPool { rows } => write!(
                 f,
-                "none of the {rows} rows in pool can be drawn, each one is excluded or past the \
-                 last row of the container"
+                "every index in pool, {rows} in total, is excluded or past the last sample of \
+                 the container"
             ),
             Error::NoRowsAtRanks { ranks } => {
-                let key = match ranks.as_slice() {
-                    [rank] => rank.to_string(),
+                let (key, its_rank) = match ranks.as_slice() {
+                    [rank] => (rank.to_string(), "this neighbor rank"),
                     ranks => {
                         let ranks: Vec<String> = ranks.iter().map(i32::to_string).collect();
-                        format!("({})", ranks.join(", "))
+                        (
+                            format!("({})", ranks.join(", ")),
+                            "one of these neighbor ranks",
+                        )
                     }
                 };
                 write!(
                     f,
-                    "no row to draw for the key {key} of size_per_rank. In such a row, the \
-                     recipient has this neighbor rank, the dyad is background, and the actor is \
-                     active toward another recipient. Excluded rows do not count"
+                    "the container does not have samples to draw for the key {key} of \
+                     size_per_rank. In such a sample, the recipient has {its_rank}, the dyad is \
+                     background, and the actor is active toward another recipient. Excluded \
+                     samples do not count"
                 )
             }
             Error::NoSharedTimestamp => {
@@ -793,10 +799,12 @@ impl fmt::Display for Error {
             Error::InvalidSampleSize {
                 size: Proportion::Fraction(size),
                 ..
-            } if *size > 1.0 => write!(f, "the fraction {size:?} of the rows is above 1"),
-            Error::InvalidSampleSize { size, rows } => {
-                write!(f, "the size {size} gives no row, {rows} can be drawn")
-            }
+            } if *size > 1.0 => write!(f, "the fraction {size:?} of the samples is above 1"),
+            Error::InvalidSampleSize { size, rows } => write!(
+                f,
+                "the size {size} does not give a sample. Up to {} can be drawn",
+                counted(*rows, "sample")
+            ),
             Error::InvalidCategorySize {
                 category,
                 size,
@@ -805,12 +813,14 @@ impl fmt::Display for Error {
                 Proportion::Fraction(size) if *size > 1.0 => {
                     write!(
                         f,
-                        "the fraction {size:?} of the rows of '{category}' is above 1"
+                        "the fraction {size:?} of the samples of '{category}' is above 1"
                     )
                 }
                 size => write!(
                     f,
-                    "the size {size} gives no row of '{category}', {rows} can be drawn"
+                    "the size {size} does not give a sample of '{category}'. Up to {} can be \
+                     drawn",
+                    counted(*rows, "sample")
                 ),
             },
             Error::UnannotatedContainer => write!(
@@ -1007,8 +1017,9 @@ impl fmt::Display for Error {
             ),
             Error::LabelCountMismatch { rows, labels } => write!(
                 f,
-                "sampling_fn returned {rows} rows of features and {labels} labels. It must \
-                 return one label per row"
+                "sampling_fn returned {} of features and {}. It must return one label per row",
+                counted(*rows, "row"),
+                counted(*labels, "label")
             ),
             Error::UnlabeledUnsupported => write!(
                 f,
@@ -1336,10 +1347,10 @@ impl fmt::Display for Error {
             }
             Error::DrawnRowsLack { categories } => write!(
                 f,
-                "sampling_fn drew no row of '{}'. Every draw needs rows of all categories in the \
-                 category_config that it returns. If the training data lack such rows, return \
-                 labels and a category_config without the category. In a cross-validation, do \
-                 this in every fold",
+                "sampling_fn did not draw samples of '{}'. Every draw needs samples of all \
+                 categories in the category_config that it returns. If the training data lack \
+                 samples of a category, return labels and a category_config without it. In a \
+                 cross-validation, do this in every fold",
                 categories.join("' or '")
             ),
         }
@@ -1470,11 +1481,71 @@ mod tests {
     }
 
     #[test]
-    fn a_container_without_rows_does_not_exclude_any() {
-        assert_eq!(
-            Error::NoRowsLeft { rows: 0 }.to_string(),
-            "the container has no rows to draw"
-        );
+    fn a_draw_without_samples_is_shown_with_the_reason() {
+        for (error, expected) in [
+            (
+                Error::NoRowsLeft { rows: 0 },
+                "the container does not have samples to draw",
+            ),
+            (
+                Error::NoRowsLeft { rows: 60 },
+                "the sampler excludes all samples of the container, 60 in total. \
+                 Sampler.reset() removes the exclusions",
+            ),
+            (Error::NoRowsInPool { rows: 0 }, "pool is empty"),
+            (
+                Error::NoRowsInPool { rows: 2 },
+                "every index in pool, 2 in total, is excluded or past the last sample of the \
+                 container",
+            ),
+            (
+                Error::NoRowsAtRanks { ranks: vec![5] },
+                "the container does not have samples to draw for the key 5 of size_per_rank. In \
+                 such a sample, the recipient has this neighbor rank, the dyad is background, \
+                 and the actor is active toward another recipient. Excluded samples do not count",
+            ),
+            (
+                Error::NoRowsAtRanks { ranks: vec![5, 7] },
+                "the container does not have samples to draw for the key (5, 7) of \
+                 size_per_rank. In such a sample, the recipient has one of these neighbor ranks, \
+                 the dyad is background, and the actor is active toward another recipient. \
+                 Excluded samples do not count",
+            ),
+        ] {
+            assert_eq!(error.to_string(), expected);
+        }
+    }
+
+    #[test]
+    fn a_draw_with_another_number_of_labels_is_shown_with_both_numbers() {
+        for (rows, labels, expected) in [
+            (9, 10, "9 rows of features and 10 labels"),
+            (1, 0, "1 row of features and 0 labels"),
+            (0, 1, "0 rows of features and 1 label"),
+        ] {
+            assert_eq!(
+                Error::LabelCountMismatch { rows, labels }.to_string(),
+                format!("sampling_fn returned {expected}. It must return one label per row")
+            );
+        }
+    }
+
+    #[test]
+    fn a_draw_without_a_category_is_shown_with_its_name() {
+        for (categories, named) in [
+            (vec!["a".to_string()], "'a'"),
+            (vec!["a".to_string(), "b".to_string()], "'a' or 'b'"),
+        ] {
+            assert_eq!(
+                Error::DrawnRowsLack { categories }.to_string(),
+                format!(
+                    "sampling_fn did not draw samples of {named}. Every draw needs samples of \
+                     all categories in the category_config that it returns. If the training data \
+                     lack samples of a category, return labels and a category_config without it. \
+                     In a cross-validation, do this in every fold"
+                )
+            );
+        }
     }
 
     #[test]
@@ -1502,22 +1573,25 @@ mod tests {
 
     #[test]
     fn a_sample_size_is_shown_with_the_reason_that_it_fails() {
-        for (size, expected) in [
+        for (size, rows, expected) in [
             (
                 Proportion::Fraction(1.5),
-                "the fraction 1.5 of the rows is above 1",
+                40,
+                "the fraction 1.5 of the samples is above 1",
             ),
             (
                 Proportion::Fraction(0.0),
-                "the size 0.0 gives no row, 40 can be drawn",
+                40,
+                "the size 0.0 does not give a sample. Up to 40 samples can be drawn",
             ),
             (
                 Proportion::Count(0),
-                "the size 0 gives no row, 40 can be drawn",
+                1,
+                "the size 0 does not give a sample. Up to 1 sample can be drawn",
             ),
         ] {
             assert_eq!(
-                Error::InvalidSampleSize { size, rows: 40 }.to_string(),
+                Error::InvalidSampleSize { size, rows }.to_string(),
                 expected
             );
         }

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytest
 
@@ -634,14 +636,17 @@ class TestCategoryBackgroundMustBeSampled:
 @pytest.mark.parametrize(
     ("sizes", "expected"),
     [
-        ({"background": 0, "groom": 2}, "size 0 gives no row of 'background'"),
+        (
+            {"background": 0, "groom": 2},
+            r"size 0 does not give a sample of 'background'\. ",
+        ),
         (
             {("chase", "groom"): 0.0, "background": 2},
-            "size 0.0 gives no row of 'chase' or 'groom'",
+            r"size 0\.0 does not give a sample of 'chase' or 'groom'\. ",
         ),
         (
             {"background": 2.0, "groom": 2},
-            "fraction 2.0 of the rows of 'background' is above 1$",
+            r"fraction 2\.0 of the samples of 'background' is above 1$",
         ),
     ],
 )
@@ -661,12 +666,20 @@ def test_a_draw_without_rows_says_which_rows_are_missing(
     sampler = Sampler(annotated_three_actor_dyad_group_with_keypoints, random_state=0)
     rows = np.arange(60)
     without_rows = sampler.with_excluded(rows)
-    with pytest.raises(ValueError, match=r"excludes all of the 60 rows\. .*reset\(\)"):
+    all_excluded = (
+        "the sampler excludes all samples of the container, 60 in total."
+        " Sampler.reset() removes the exclusions"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(all_excluded)}$"):
         _ = without_rows.subsample_indices(3)
     with pytest.raises(ValueError, match="^pool is empty$"):
         _ = sampler.subsample_indices_from(rows[:0], 3)
+    unusable_pool = (
+        "every index in pool, 2 in total, is excluded or past the last sample of the"
+        " container"
+    )
     for drawn, pool in ((without_rows, rows[:2]), (sampler, np.array([60, 99]))):
-        with pytest.raises(ValueError, match="none of the 2 rows in pool"):
+        with pytest.raises(ValueError, match=f"^{unusable_pool}$"):
             _ = drawn.subsample_indices_from(pool, 3)
 
 
@@ -679,7 +692,10 @@ def test_a_draw_names_the_ranks_without_rows(
     written: str,
 ) -> None:
     sampler = Sampler(annotated_three_actor_dyad_group_with_keypoints, random_state=0)
-    expected = f"^no row to draw for the key {written} of size_per_rank\\. "
+    expected = (
+        "^the container does not have samples to draw for the key"
+        f" {written} of size_per_rank\\. "
+    )
     with pytest.raises(ValueError, match=expected):
         _ = sampler.subsample_foreground_with_other(
             {0: 1, ranks: 3}, keypoint_key="keypoints"

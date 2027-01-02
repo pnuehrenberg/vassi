@@ -381,7 +381,15 @@ def test_unknown_parameter_raises(build: Callable[[], Model], name: str) -> None
         ((240,), (240, 3), None, "X"),
         ((240, 5), (240,), None, "y"),
         ((240, 5), (240, 0), None, "y"),
-        ((240, 5), (239, 3), None, "239"),
+        (
+            (240, 5),
+            (239, 3),
+            None,
+            (
+                "^X and y must have the same number of rows, one per sample, got 240"
+                " and 239$"
+            ),
+        ),
         ((240, 5), (240, 3), (240,), "sample_weight"),
         ((240, 5), (240, 3), (240, 2), "sample_weight"),
     ],
@@ -418,7 +426,11 @@ def test_invalid_weights_raise(build: Callable[[], Model], weight: float) -> Non
     X, y, weights = _inputs()
     y[4, 1] = 1
     weights[4, 1] = weight
-    with pytest.raises(ValueError, match="target 1.*finite"):
+    message = (
+        f"^target 1 has the weight {weight} for a labeled sample\\. A weight must be"
+        " finite and not negative$"
+    )
+    with pytest.raises(ValueError, match=message):
         _ = build().fit(X, y, sample_weight=weights)
 
 
@@ -426,8 +438,16 @@ def test_invalid_weights_raise(build: Callable[[], Model], weight: float) -> Non
 def test_target_without_a_label_raises(build: Callable[[], Model]) -> None:
     X, y, _ = _inputs()
     y[:, 2] = np.nan
-    with pytest.raises(ValueError, match="target 2 has no labeled row"):
+    message = "^target 2 does not have a labeled sample with a positive weight$"
+    with pytest.raises(ValueError, match=message):
         _ = build().fit(X, y)
+
+
+def _without_samples(category: int) -> str:
+    return (
+        f"^target 1 does not have a labeled sample of category {category} with a"
+        " positive weight$"
+    )
 
 
 @both_classifiers
@@ -435,14 +455,14 @@ def test_target_without_a_label_raises(build: Callable[[], Model]) -> None:
 def test_missing_category_raises(build: Callable[[], Model], category: int) -> None:
     X, y, _ = _inputs()
     y[y[:, 1] == category, 1] = np.nan
-    with pytest.raises(ValueError, match=f"target 1 .*category {category}"):
+    with pytest.raises(ValueError, match=_without_samples(category)):
         _ = build().fit(X, y)
 
 
 def test_skipped_category_raises() -> None:
     X, y, _ = _inputs()
     y[y[:, 1] == 1, 1] = 2
-    with pytest.raises(ValueError, match="target 1 .*category 1"):
+    with pytest.raises(ValueError, match=_without_samples(1)):
         _ = _per_target().fit(X, y)
 
 
@@ -453,7 +473,7 @@ def test_category_without_a_positive_weight_raises(
 ) -> None:
     X, y, weights = _inputs()
     weights[y[:, 1] == category, 1] = 0
-    with pytest.raises(ValueError, match=f"target 1 .*category {category}"):
+    with pytest.raises(ValueError, match=_without_samples(category)):
         _ = build().fit(X, y, sample_weight=weights)
 
 
@@ -464,7 +484,7 @@ def test_highest_category_with_weight_zero_only_raises(
     X, y, weights = _inputs()
     y[:20, 1] = 2
     weights[:20, 1] = 0
-    with pytest.raises(ValueError, match="target 1 .*category 2"):
+    with pytest.raises(ValueError, match=_without_samples(2)):
         _ = build().fit(X, y, sample_weight=weights)
 
 

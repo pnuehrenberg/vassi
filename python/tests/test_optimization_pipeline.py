@@ -464,8 +464,13 @@ def test_category_sampling_counts_missing_category() -> None:
     """Missing category in `available` raises a contextual KeyError."""
     from vassi.optimization.helpers import category_sampling_counts
 
-    with pytest.raises(KeyError, match="available does not have the category 'a'"):
+    message = (
+        "available does not have the category 'a'. It has to contain the number of"
+        " samples of every category in fractions."
+    )
+    with pytest.raises(KeyError) as raised:
         _ = category_sampling_counts({"a": 0.5}, {"b": 100})
+    assert raised.value.args == (message,)
 
 
 def test_params_category_sampling_init_from_bounded_clamps_above_default_max() -> None:
@@ -546,8 +551,10 @@ def test_params_category_sampling_init_from_bounded_rejects_nonpositive(
 ) -> None:
     """An upper bound that is not above zero asks for no samples at all."""
     space = ParameterSpace(source={"subsample_fraction": 0.4})
-    message = f"maximum of the sampled fraction, must be above 0, got upper={upper}"
-    with pytest.raises(ValueError, match=message):
+    message = (
+        f"upper, the maximum of subsample_fraction, must be above 0, got upper={upper}"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         _ = ParamsCategorySampling.init_from_bounded(space, upper=upper)
 
 

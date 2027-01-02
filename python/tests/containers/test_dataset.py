@@ -609,7 +609,10 @@ class TestAnnotatedDataset:
 
         for draw, message in (
             (cut(slice(1, None), slice(None)), r"returned \d+ rows .* \d+ labels"),
-            (cut(slice(0), slice(0)), "sampling_fn drew no row of 'a' or 'b'"),
+            (
+                cut(slice(0), slice(0)),
+                "sampling_fn did not draw samples of 'a' or 'b'",
+            ),
         ):
             with pytest.raises(ValueError, match=message):
                 _ = annotated.k_fold_predict(

@@ -1627,15 +1627,15 @@ fn errors_in_the_sizes_name_the_target() {
     for (size, message) in [
         (
             Proportion::Count(0),
-            "the size 0 gives no row of 'wing', 12 can be drawn",
+            "the size 0 does not give a sample of 'wing'. Up to 12 samples can be drawn",
         ),
         (
             Proportion::Fraction(0.01),
-            "the size 0.01 gives no row of 'wing', 12 can be drawn",
+            "the size 0.01 does not give a sample of 'wing'. Up to 12 samples can be drawn",
         ),
         (
             Proportion::Fraction(1.5),
-            "the fraction 1.5 of the rows of 'wing' is above 1",
+            "the fraction 1.5 of the samples of 'wing' is above 1",
         ),
     ] {
         let expected = format!("target \"wing\": {message}");
@@ -2143,7 +2143,7 @@ fn drawn_labels_have_to_fit_the_targets() {
     for (code, name) in [(0.0, "chase"), (1.0, "none")] {
         let message = without(code).to_string();
         assert!(
-            message.starts_with(&format!("sampling_fn drew no row of '{name}'. ")),
+            message.starts_with(&format!("sampling_fn did not draw samples of '{name}'. ")),
             "{message}"
         );
     }

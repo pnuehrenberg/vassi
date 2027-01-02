@@ -630,7 +630,7 @@ class ParamsCategorySampling(Params):
         # A comparison with nan is always False, and upper <= 0.0 would accept nan.
         if upper is not None and not upper > 0.0:
             msg = (
-                "upper, the maximum of the sampled fraction, must be above 0, got"
+                "upper, the maximum of subsample_fraction, must be above 0, got"
                 f" upper={upper!r}"
             )
             raise ValueError(msg)

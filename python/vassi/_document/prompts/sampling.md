@@ -494,8 +494,9 @@ idx_again, _ = annotated.sampler(random_state=0).where(
 - **`ValueError: background '...' must be among the categories named in
   category_sizes`.** The background needs a size too, also if you do not pass
   `background=`. Pinned negatives count toward it (step 6).
-- **`ValueError: no row to draw for the key ... of size_per_rank`.** Groups of two animals
-  do not have negatives, because an actor has only one recipient.
+- **`ValueError: the container does not have samples to draw for the key ... of
+  size_per_rank`.** Groups of two animals do not have negatives, because an actor has only
+  one recipient.
 - **`ValueError: index ... cannot be both pinned and excluded`.** You pinned samples on
   the sampler that their draw returned. Pin them on a new sampler or on the one from
   before the draw (step 6).

@@ -707,9 +707,11 @@ def test_an_error_in_fit_tells_the_names_of_the_targets() -> None:
         def fit(
             self, X: _Floats, y: _Labels, *, sample_weight: _Floats | None = None
         ) -> Self:
-            raise ValueError("target 1 has no labeled row")
+            raise ValueError("target 1 does not have a labeled sample")
 
-    with pytest.raises(ValueError, match="target 1 has no labeled row") as raised:
+    with pytest.raises(
+        ValueError, match="target 1 does not have a labeled sample"
+    ) as raised:
         _ = _cross_predict(_dense(2), Failing())
     assert raised.value.__notes__ == [
         'target 0 is "behavior_0", 1 is "behavior_1"',
@@ -813,7 +815,7 @@ def test_a_draw_has_to_fit_the_targets() -> None:
 
 
 def test_a_draw_without_rows_names_the_missing_categories() -> None:
-    message = "sampling_fn drew no row of 'none' or 'behavior_0'"
+    message = "sampling_fn did not draw samples of 'none' or 'behavior_0'"
     with pytest.raises(ValueError, match=f'^fold 1: target "behavior_0": {message}'):
         _ = _cross_predict(
             _dense(),
@@ -851,7 +853,10 @@ def test_an_error_in_a_draw_tells_the_fold() -> None:
         rows = labels[:, 1] != 1
         return features[rows], labels[rows], configs
 
-    message = "fold 1: target \"behavior_1\": sampling_fn drew no row of 'behavior_1'"
+    message = (
+        'fold 1: target "behavior_1": sampling_fn did not draw samples of'
+        " 'behavior_1'. "
+    )
     with pytest.raises(ValueError, match=message):
         _ = _cross_predict(_labeled(), _ByTarget(), _changed(lacks_a_category))
 

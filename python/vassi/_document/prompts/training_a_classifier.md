@@ -397,9 +397,9 @@ If you choose one of these options, use the same sampling function and the same
 
 - **`ValueError: category '...' occurs only ...`.** Too few animals show the category for
   a split or for `k` folds. For folds, use fewer of them, or pass `categories` (step 4).
-- **`ValueError: fold ...: sampling_fn drew no row of '...'`.** The training part of the
-  fold does not have samples of this category. Only one animal shows it, for example.
-  `train.fit` raises the same error without the number of a fold.
+- **`ValueError: fold ...: sampling_fn did not draw samples of '...'`.** The training part
+  of the fold does not have samples of this category. Only one animal shows it, for
+  example. `train.fit` raises the same error without the number of a fold.
 - **`TypeError: ... got an unexpected keyword argument 'sample_weight'`.** The classifier
   does not accept weights. Pass `balance_sample_weights=False` to `k_fold_predict` and
   `train.fit`.

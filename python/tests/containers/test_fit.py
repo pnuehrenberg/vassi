@@ -185,10 +185,10 @@ def test_an_error_does_not_name_a_fold(case: Case) -> None:
     without_chase = case.dataset([ACTORS[0]]).with_selection([ACTORS[0]], discard=True)
     target = 'target "chase": ' if case.several else ""
     message = (
-        f"{target}sampling_fn drew no row of 'chase'. Every draw needs rows of all"
-        " categories in the category_config that it returns. If the training data"
-        " lack such rows, return labels and a category_config without the category."
-        " In a cross-validation, do this in every fold"
+        f"{target}sampling_fn did not draw samples of 'chase'. Every draw needs samples"
+        " of all categories in the category_config that it returns. If the training"
+        " data lack samples of a category, return labels and a category_config without"
+        " it. In a cross-validation, do this in every fold"
     )
     model, fits = recording_classifier()
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
