@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "vassi"
-version = "0.4.0"
+version = "0.4.1"
 description = "Verifiable, automated scoring of social interactions in animal groups"
 readme = "README.md"
 license = "MIT"
