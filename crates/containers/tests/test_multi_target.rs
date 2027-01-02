@@ -1627,11 +1627,11 @@ fn errors_in_the_sizes_name_the_target() {
     for (size, message) in [
         (
             Proportion::Count(0),
-            "the size 0 does not give a sample of 'wing'. Up to 12 samples can be drawn",
+            "samples of 'wing' cannot be drawn with the size 0. 12 samples are available",
         ),
         (
             Proportion::Fraction(0.01),
-            "the size 0.01 does not give a sample of 'wing'. Up to 12 samples can be drawn",
+            "samples of 'wing' cannot be drawn with the size 0.01. 12 samples are available",
         ),
         (
             Proportion::Fraction(1.5),

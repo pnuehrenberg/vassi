@@ -638,15 +638,17 @@ class TestCategoryBackgroundMustBeSampled:
     [
         (
             {"background": 0, "groom": 2},
-            r"size 0 does not give a sample of 'background'\. ",
+            r"samples of 'background' cannot be drawn with the size 0\. "
+            + r"12 samples are available$",
         ),
         (
             {("chase", "groom"): 0.0, "background": 2},
-            r"size 0\.0 does not give a sample of 'chase' or 'groom'\. ",
+            r"samples of 'chase' or 'groom' cannot be drawn with the size 0\.0\. "
+            + r"28 samples are available$",
         ),
         (
             {"background": 2.0, "groom": 2},
-            r"fraction 2\.0 of the samples of 'background' is above 1$",
+            r"the fraction 2\.0 of the samples of 'background' is above 1$",
         ),
     ],
 )
@@ -656,7 +658,7 @@ def test_a_size_without_a_row_names_the_category(
     expected: str,
 ) -> None:
     sampler = Sampler(annotated_dataset_unsorted_categories, random_state=0)
-    with pytest.raises(ValueError, match=f"^the {expected}"):
+    with pytest.raises(ValueError, match=f"^{expected}"):
         _ = sampler.subsample_indices_by_categories(sizes)
 
 

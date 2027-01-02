@@ -623,6 +623,12 @@ fn counted(count: usize, noun: &str) -> String {
     format!("{count} {noun}{s}")
 }
 
+/// The sentence of an error that states how many samples a draw can choose from.
+fn available_samples(count: usize) -> String {
+    let verb = if count == 1 { "is" } else { "are" };
+    format!("{} {verb} available", counted(count, "sample"))
+}
+
 /// Where a category occurs, as an error states it.
 fn occurrences(unit: CoverageUnit, count: usize) -> String {
     match unit {
@@ -802,8 +808,8 @@ impl fmt::Display for Error {
             } if *size > 1.0 => write!(f, "the fraction {size:?} of the samples is above 1"),
             Error::InvalidSampleSize { size, rows } => write!(
                 f,
-                "the size {size} does not give a sample. Up to {} can be drawn",
-                counted(*rows, "sample")
+                "samples cannot be drawn with the size {size}. {}",
+                available_samples(*rows)
             ),
             Error::InvalidCategorySize {
                 category,
@@ -818,9 +824,8 @@ impl fmt::Display for Error {
                 }
                 size => write!(
                     f,
-                    "the size {size} does not give a sample of '{category}'. Up to {} can be \
-                     drawn",
-                    counted(*rows, "sample")
+                    "samples of '{category}' cannot be drawn with the size {size}. {}",
+                    available_samples(*rows)
                 ),
             },
             Error::UnannotatedContainer => write!(
@@ -1582,12 +1587,12 @@ mod tests {
             (
                 Proportion::Fraction(0.0),
                 40,
-                "the size 0.0 does not give a sample. Up to 40 samples can be drawn",
+                "samples cannot be drawn with the size 0.0. 40 samples are available",
             ),
             (
                 Proportion::Count(0),
                 1,
-                "the size 0 does not give a sample. Up to 1 sample can be drawn",
+                "samples cannot be drawn with the size 0. 1 sample is available",
             ),
         ] {
             assert_eq!(

@@ -159,13 +159,13 @@ fn a_size_without_a_row_names_its_categories() {
         (
             &groom,
             Proportion::Count(0),
-            "the size 0 does not give a sample of 'groom'. Up to 3 samples can be drawn",
+            "samples of 'groom' cannot be drawn with the size 0. 3 samples are available",
         ),
         (
             &both,
             Proportion::Fraction(0.01),
-            "the size 0.01 does not give a sample of 'approach' or 'groom'. Up to 6 samples can \
-             be drawn",
+            "samples of 'approach' or 'groom' cannot be drawn with the size 0.01. 6 samples are \
+             available",
         ),
         (
             &groom,
