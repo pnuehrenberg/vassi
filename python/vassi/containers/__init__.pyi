@@ -61,12 +61,14 @@ The package contains:
   :term:`targets <Target>`, each a set of categories that exclude each other,
   with one background. Use them for behaviors that can occur at the same time.
 - :mod:`~vassi.containers.sampling` contains the
-  :class:`~vassi.containers.sampling.Sampler`, which draws training rows, and the
-  extractors, which compute the features of these rows. The
-  :class:`~vassi.containers.sampling.KernelExtractor` computes those of an individual
-  or a dyad, the :class:`~vassi.containers.sampling.NeighborExtractor` those toward the
-  nearest neighbors, and the :class:`~vassi.containers.sampling.CombinedExtractor`
-  joins the columns of several extractors.
+  :class:`~vassi.containers.sampling.Sampler`, which draws training
+  :term:`samples <Sample>`, single timestamps of individuals or dyads, and the
+  extractors, which compute the features of these samples. The
+  :class:`~vassi.containers.sampling.KernelExtractor` computes those of an
+  individual or a dyad, the
+  :class:`~vassi.containers.sampling.NeighborExtractor` those toward the nearest
+  neighbors, and the :class:`~vassi.containers.sampling.CombinedExtractor` joins
+  the columns of several extractors.
 - :mod:`~vassi.containers.scoping` contains :term:`scopes <Scope>`, objects that you
   pass to a method to choose the data that it applies to, for example the
   individuals of a selection or the actors that a split keeps together.
@@ -74,8 +76,8 @@ The package contains:
   :func:`~vassi.containers.scoring.compute_balanced_weights` for arrays of category
   codes. The containers compute their scores and balanced sample weights in the
   same way.
-- :mod:`~vassi.containers.protocols` describes the methods that a classifier needs,
-  and the functions that draw and weight its training rows.
+- :mod:`~vassi.containers.protocols` describes the methods that a classifier
+  needs, and the functions that draw and weight its training samples.
 
 Start with :class:`~vassi.containers.CategoryConfig` to describe the categories of
 your annotations. :class:`~vassi.containers.dataset.Dataset` shows how to load the

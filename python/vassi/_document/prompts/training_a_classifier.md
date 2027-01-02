@@ -2,14 +2,14 @@
 
 Train a classifier on annotated behavior, and estimate its performance on animals that
 are not in its training data. The guide splits the animals into a train and a test side,
-draws a training batch with as many rows for rare behaviors as for frequent ones,
+draws a training batch with as many samples for rare behaviors as for frequent ones,
 cross-validates the classifier on the train side, and trains a model on the whole train
 side.
 
 The example uses three rats in an arena, all tracked in the same two sessions. You need
 an `AnnotatedDataset` of dyads with the categories background, approach, following and
 attack (`import_annotations.md`), and the `KernelExtractor` for the arena
-(`extraction_pipeline.md`).
+(`extraction_pipeline.md`). A sample is one timestamp of one dyad.
 
 The script trains for one target, a set of categories that exclude each other. If your
 behaviors can occur at the same time, use `several_targets.md`. It refers to steps 1 and
@@ -38,7 +38,7 @@ vassi document vassi.containers.protocols.Classifier \
 vassi document vassi.containers.dataset.AnnotatedDataset.split \
   vassi.containers.dataset.AnnotatedDataset.k_fold_predict
 
-# training a model on a whole dataset, predicting and drawing rows, in full
+# training a model on a whole dataset, predicting and drawing samples, in full
 vassi document vassi.containers.dataset.AnnotatedDataset.fit \
   vassi.containers.dataset.Dataset.predict \
   vassi.containers.sampling.Sampler.sample_by_categories
@@ -80,9 +80,9 @@ before you train.
   needs them to keep the animal on one side (step 1).
 - **Behaviors that both sides need.** Pass them to the split as `categories=`.
 - **Class imbalance.** If some behaviors are much rarer than others, you can draw the
-  same number of rows for each, weight the rows in the fit, or train without a
+  same number of samples for each, weight the samples in the fit, or train without a
   correction. Each of them can give the best score, depending on the classifier, the
-  behaviors and the metric. A search can compare numbers of background rows, with and
+  behaviors and the metric. A search can compare numbers of background samples, with and
   without weights, together with the parameters of the model
   (`searching_for_settings.md`).
 - **Mutual behaviors.** Some behaviors count for both animals, for example huddling. A
@@ -102,8 +102,8 @@ before you train.
 
 The code blocks of the five steps run in order as one script. It continues the script of
 `extraction_pipeline.md` and uses its `extractor` (step 3) and `annotated` (step 5).
-Step 2 balances the behaviors by drawing the same number of rows for each. "Weights for
-the rows" shows the alternative.
+Step 2 balances the behaviors by drawing the same number of samples for each. "Weights
+for the samples" shows the alternative.
 
 ### 1. Split by animal (`AnnotatedDataset.split`)
 
@@ -140,32 +140,32 @@ train, test = annotated.split(
 
 `train` contains two rats and `test` the third one, each with both sessions. The split
 assigns a dyad by its actor. The test rat is still the recipient in some dyads of the
-train side, and the script also trains on these rows. Approach, following and attack
-describe what the actor does, here always a train rat.
+train side, and the script also trains on the samples of these dyads. Approach,
+following and attack are behaviors of the actor, which is always a train rat here.
 
 If each animal is in only one group, you can keep whole groups on one side. Use the
 function `by_group` of `extraction_pipeline.md` in place of `by_animal`, here and in the
 later steps. The recipients on the train side are then train animals too. This does not
 work for the rats here, which are all in both sessions and would be on both sides. If
 the features come from a `NeighborExtractor`, only this grouping keeps test animals out
-of the train rows.
+of the training samples.
 
 ### 2. Training batch from the train side (`sample_by_categories`)
 
-`train.sampler()` returns a `Sampler`, and its method `sample_by_categories` draws rows of
-the train side. It returns their features `X`, their labels `y` and the config of the
-labels. The last element of the result is a sampler without the drawn rows. The script
-does not need it and assigns it to `_`.
+`train.sampler()` returns a `Sampler`, and its method `sample_by_categories` draws
+samples of the train side. It returns their features `X`, their labels `y` and the
+config of the labels. The last element of the result is a sampler without the drawn
+samples. The script does not need it and assigns it to `_`.
 
-`sizes` sets the number of rows for each behavior. Equal numbers balance the batch, even
-if some behaviors are rare. When a behavior has fewer rows than its size, the draw
-returns all of them without an error. Choose sizes up to the number of rows of the
-rarest behavior in the smallest training part of step 4. Here, such a part is one rat
-with 60 rows of each behavior.
+`sizes` sets the number of samples for each behavior. Equal numbers balance the batch,
+even if some behaviors are rare. When a behavior has fewer samples than its size, the
+draw returns all of them without an error. Choose sizes up to the number of samples of
+the rarest behavior in the smallest training part of step 4. Here, such a part is one
+rat with 60 samples of each behavior.
 
 For a mutual behavior, draw from
 `train.with_selection(train.actors, include_recipients=True)` in place of `train`, and in
-step 4 from the same selection of `dataset`. The selection leaves out the rows toward
+step 4 from the same selection of `dataset`. The selection leaves out the samples toward
 animals that are not among the actors of the dataset, here half of the train side. In
 step 4, the training part of each fold then needs at least two animals of the same
 session, more than in this example. You do not need the selection if whole groups stay on
@@ -217,8 +217,8 @@ def sampling_fn(dataset, extractor, *, random_state=None):
 
 `k_fold_predict(k, model, extractor, sampling_fn, *, group_by=, balance_sample_weights=,
 random_state=)` divides the train actors into `k` folds. For each fold, it fits a copy
-of the classifier to rows of the other folds and predicts the actors of the fold. Each
-train actor is in one fold and gets its predictions from a model that was trained
+of the classifier to samples of the other folds and predicts the actors of the fold.
+Each train actor is in one fold and gets its predictions from a model that was trained
 without it. The call returns these out-of-fold predictions as an
 `AnnotatedPredictedDataset`. Their macro-F1, the mean of the F1 scores of all
 categories, is `discretize().f1_score_timestamps().mean()`.
@@ -228,15 +228,15 @@ a new `random_state`. `classifier` itself is not changed.
 
 `k` can be at most the number of blocks. The two train rats allow two folds, and each
 model is trained on one rat only. `balance_sample_weights` is `True` by default. Each
-fold then fits its model with the weights that "Weights for the rows" describes. For the
-balanced batches here, all weights are 1.
+fold then fits its model with the weights that "Weights for the samples" describes. For
+the balanced batches here, all weights are 1.
 
 Every fold has to contain every category of the dataset's config, or the call raises an
 error before the first fit. If too few animals show a behavior, pass the others as
 `categories`, for example `categories=["background", "approach", "following"]` if attacks
-are rare. The training part of each fold still needs rows of the rare behavior. It usually
-has them if at least two animals show it. If only one does, leave the behavior out of
-`sizes`.
+are rare. The training part of each fold still needs samples of the rare behavior. It
+usually has them if at least two animals show it. If only one does, leave the behavior
+out of `sizes`.
 
 ```python
 cv = train.k_fold_predict(
@@ -260,14 +260,14 @@ on the whole train side. Like steps 2 and 3, it draws a batch and calls the meth
 of a classifier, here a copy of `classifier`. The result is equivalent to the classifier
 of step 3. Only the random seeds differ, because `train.fit` derives one for the draw and
 one for the classifier from its `random_state`. By default, `train.fit` also passes weights
-to the classifier, as `k_fold_predict` does ("Weights for the rows"). For a balanced
+to the classifier, as `k_fold_predict` does ("Weights for the samples"). For a balanced
 batch, all weights are 1.
 
 The estimate of step 4 applies only to a model that is trained in the same way. Pass the
 classifier, the extractor and the sampling function of step 4, and the same
 `balance_sample_weights` if you set it there.
 
-The call returns the fitted model and the config of the drawn rows. `predict` needs
+The call returns the fitted model and the config of the drawn samples. `predict` needs
 both.
 
 ```python
@@ -308,24 +308,24 @@ the test side" in `refining_predictions.md`.
 
 The script above works without them.
 
-### Weights for the rows (`balance_sample_weights`)
+### Weights for the samples (`balance_sample_weights`)
 
-Weights are the alternative to a balanced draw. Draw the rows in proportion to how often
-the behaviors occur. By default, `k_fold_predict` and `train.fit` weight the drawn rows,
-and every behavior then has the same total weight, as with the balanced `sample_weight`
-of scikit-learn. Choose one of the two corrections. The weights of a batch that is already
-balanced are nearly equal and change little.
+Weights are the alternative to a balanced draw. Draw the samples in proportion to the
+frequency of each behavior. By default, `k_fold_predict` and `train.fit` weight the
+drawn samples, and every behavior then has the same total weight, as with the balanced
+`sample_weight` of scikit-learn. Choose one of the two corrections. The weights of a
+batch that is already balanced are nearly equal and change little.
 
-The example draws all rows, with the size `1.0` for each behavior, and cross-validates
-the classifier with them:
+The example draws all samples, with the size `1.0` for each behavior, and
+cross-validates the classifier with them:
 
 ```python
-all_rows = {"background": 1.0, "approach": 1.0, "following": 1.0, "attack": 1.0}
+all_samples = {"background": 1.0, "approach": 1.0, "following": 1.0, "attack": 1.0}
 
 
-def draw_all_rows(dataset, extractor, *, random_state=None):
+def draw_all_samples(dataset, extractor, *, random_state=None):
     drawn, _ = dataset.sampler(random_state=random_state).sample_by_categories(
-        all_rows, extractor
+        all_samples, extractor
     )
     return drawn
 
@@ -334,7 +334,7 @@ weighted_cv = train.k_fold_predict(
     2,
     classifier,
     extractor,
-    draw_all_rows,
+    draw_all_samples,
     group_by=by_animal(train),
     random_state=0,
 )
@@ -342,7 +342,7 @@ weighted_cv = train.k_fold_predict(
 
 To set the weights yourself, pass a function as `balance_sample_weights`. Its weights
 replace the balanced ones. `per_category_weighting` creates such a function from one
-weight for each behavior. Every row gets the weight of its behavior:
+weight for each behavior. Every sample gets the weight of its behavior:
 
 ```python
 from vassi.containers.protocols import per_category_weighting
@@ -354,17 +354,17 @@ custom_cv = train.k_fold_predict(
     2,
     classifier,
     extractor,
-    draw_all_rows,
+    draw_all_samples,
     group_by=by_animal(train),
     balance_sample_weights=weights,
     random_state=0,
 )
 ```
 
-For another rule, write a function that takes the category codes of the drawn rows and
-the keyword argument `category_config`. It returns a float64 array with one weight for
-each row (`WeightingFn` in `vassi.containers.protocols`). With
-`balance_sample_weights=False`, the rows do not get weights.
+For another rule, write a function that takes the category codes of the drawn samples
+and the keyword argument `category_config`. It returns a float64 array with one weight
+for each sample (`WeightingFn` in `vassi.containers.protocols`). With
+`balance_sample_weights=False`, the samples do not get weights.
 
 Some classifiers have a setting for weights, such as `class_weight="balanced"` in
 scikit-learn. Most of them multiply these weights by those of `balance_sample_weights`,
@@ -398,7 +398,7 @@ If you choose one of these options, use the same sampling function and the same
 - **`ValueError: category '...' occurs only ...`.** Too few animals show the category for
   a split or for `k` folds. For folds, use fewer of them, or pass `categories` (step 4).
 - **`ValueError: fold ...: sampling_fn drew no row of '...'`.** The training part of the
-  fold does not have rows of this category. Only one animal shows it, for example.
+  fold does not have samples of this category. Only one animal shows it, for example.
   `train.fit` raises the same error without the number of a fold.
 - **`TypeError: ... got an unexpected keyword argument 'sample_weight'`.** The classifier
   does not accept weights. Pass `balance_sample_weights=False` to `k_fold_predict` and
@@ -412,5 +412,5 @@ If you choose one of these options, use the same sampling function and the same
 
 - `refining_predictions.md` tunes the postprocessing on `cv`, explains the three F1
   levels, and evaluates `test` with the fitted `model`.
-- `sampling.md` explains the `Sampler` in detail (row counts and fractions,
+- `sampling.md` explains the `Sampler` in detail (sample counts and fractions,
   restrictions, negatives for dyads).

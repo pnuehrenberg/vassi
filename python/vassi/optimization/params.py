@@ -285,8 +285,8 @@ class Params(ABC):
 
         :func:`~vassi.optimization.summarize_study` writes this file. It
         contains one flat mapping with the number of the best trial under
-        ``trial``, its value under ``value``, each sampled parameter under its
-        name, and the user attributes of the study.
+        ``trial``, its value under ``value``, each parameter of this trial under
+        its name, and the user attributes of the study.
         :meth:`~vassi.optimization.Params.init_from` takes the parameters of
         this class from the mapping and ignores the other entries. The study
         itself is not needed.
@@ -552,8 +552,8 @@ class BooleanSuggestion(Suggestion):
 
     ``with suggestion as branch:`` is short for
     ``with suggestion.matches(True) as branch:``. The sub-space is active only
-    if the suggested value is ``True``, and the parameters in it are sampled
-    only in that case.
+    if the suggested value is ``True``, and the parameters in it are chosen only
+    in that case.
 
     Example:
         >>> from vassi.optimization import ParameterSpace
@@ -1052,9 +1052,9 @@ class ParameterSpace:
             step: Distance between two neighboring values. Defaults to ``None``,
                 which allows every value in the range. Cannot be combined with
                 ``log``.
-            log: When ``True``, sample on a logarithmic scale. Use it for a
-                range that covers several orders of magnitude, for example for a
-                learning rate. ``low`` has to be above 0. Defaults to ``False``.
+            log: When ``True``, choose the value on a logarithmic scale. Use it
+                for a range that covers several orders of magnitude, for example for
+                a learning rate. ``low`` has to be above 0. Defaults to ``False``.
                 Cannot be combined with ``step``.
 
         Returns:

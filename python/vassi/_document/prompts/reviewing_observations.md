@@ -363,8 +363,8 @@ Both tables also have rows for the background, and all time without a row stays
 unlabeled. If only a part of the time was scored in the first annotations, pass
 `gaps="unlabeled"` for `first` too.
 
-`sizes` in `sampling_fn` also limits the rows of the second round. To train with more
-rows, choose larger sizes. Then evaluate the second model with `test`, as in "Final
+`sizes` in `sampling_fn` also limits the samples of the second round. To train with more
+samples, choose larger sizes. Then evaluate the second model with `test`, as in "Final
 evaluation on the test side" in `refining_predictions.md`. This evaluation is for the
 final model. If you plan a second round, do not evaluate the first model with `test`.
 

@@ -48,15 +48,15 @@ class MultiTargetDataset:
     :attr:`~vassi.containers.multi_target.MultiTargetDataset.y` and in every mapping
     that this class returns.
 
-    Every target has the same elements and trajectories. Row ``i`` is the same
-    timestamp of the same element in all of them.
+    Every target has the same elements and trajectories. :term:`Sample <Sample>`
+    ``i`` is the same timestamp of the same element in all of them.
     :meth:`~vassi.containers.multi_target.MultiTargetDataset.target` returns the
-    :class:`~vassi.containers.dataset.AnnotatedDataset` of one target, with which you
-    can iterate over the groups and read the table of annotations.
-    :meth:`~vassi.containers.multi_target.MultiTargetDataset.k_fold_predict` trains
-    one classifier per fold for all targets, and
-    :meth:`~vassi.containers.multi_target.MultiTargetDataset.fit` trains the final one
-    on the whole dataset. The length of this dataset is its number of
+    :class:`~vassi.containers.dataset.AnnotatedDataset` of one target, with
+    which you can iterate over the groups and read the table of annotations.
+    :meth:`~vassi.containers.multi_target.MultiTargetDataset.k_fold_predict`
+    trains one classifier per fold for all targets, and
+    :meth:`~vassi.containers.multi_target.MultiTargetDataset.fit` trains the
+    final one on the whole dataset. The length of this dataset is its number of
     :term:`groups <Group>`, each a set of individuals observed together.
     ``print(dataset)`` shows
     ``MultiTargetDataset[Dyad](len=2, num_samples=32, targets=[...])``.
@@ -459,46 +459,49 @@ class MultiTargetDataset:
         np.ndarray[tuple[int, int], np.dtype[np.uint8 | np.float32]],
         dict[str, CategoryConfig],
     ]:
-        """Draw training rows by the categories of the targets.
+        """Draw training samples by the categories of the targets.
 
+        A :term:`sample <Sample>` is one timestamp of an individual or a dyad.
         The targets are drawn one after the other, in the order of the dataset.
-        Rows that are drawn for one target count toward the sizes of the next,
-        and a row with a category of two targets counts for both. A size is
-        therefore a minimum, and rows for another target can add to it. The
-        drawn rows depend on the order of the targets.
+        Samples that are drawn for one target count toward the sizes of the
+        next, and a sample with a category of two targets counts for both. A
+        size is therefore a minimum, and samples for another target can add to
+        it. The drawn samples depend on the order of the targets.
 
-        A drawn row has the labels of every target. It can have a category that
-        ``category_sizes`` does not list. A category without rows is skipped
-        without an error.
+        A drawn sample has the labels of every target. It can have a category
+        that ``category_sizes`` does not list. A category without samples is
+        skipped without an error.
         :meth:`~vassi.containers.multi_target.MultiTargetDataset.fit` and
-        :meth:`~vassi.containers.multi_target.MultiTargetDataset.k_fold_predict` raise
-        an error if the drawn rows lack a category. If you fit a classifier to
-        the rows yourself, check the drawn labels for missing categories.
+        :meth:`~vassi.containers.multi_target.MultiTargetDataset.k_fold_predict`
+        raise an error if the drawn samples lack a category. If you fit a
+        classifier to the samples yourself, check the drawn labels for missing
+        categories.
 
         Args:
             category_sizes: For each target, a mapping from category name, or
                 tuple of names, to a size, as in
                 :meth:`Sampler.sample_by_categories <vassi.containers.sampling.Sampler.sample_by_categories>`.
-                An :class:`int` is a number of rows. If fewer rows have this
-                category, all of them are drawn without an error. A
-                :class:`float` in ``(0, 1]`` is a fraction of the rows with this
-                category. A tuple gives its categories one shared size, and each
-                row keeps the label of its category. For a target that is left
-                out, rows are not drawn, but the drawn rows have its labels.
+                An :class:`int` is a number of samples. If fewer samples have
+                this category, all of them are drawn without an error. A
+                :class:`float` in ``(0, 1]`` is a fraction of the samples with
+                this category. A tuple gives its categories one shared size, and
+                each sample keeps the label of its category. The method does not
+                draw samples for a target that is left out, but the drawn
+                samples also have its labels.
             extractor: The :term:`extractor <Extractor>` for the elements of
                 this dataset, for example a
                 :class:`~vassi.containers.sampling.KernelExtractor`.
-            pinned: Indices of rows to return in any case. They count toward the
-                sizes and can be unlabeled. Defaults to ``None``.
-            min_per_stratum: Number of rows that each size reserves for each
+            pinned: Indices of samples to return in any case. They count toward
+                the sizes and can be unlabeled. Defaults to ``None``.
+            min_per_stratum: Number of samples that each size reserves for each
                 interval with the category. Defaults to ``1``.
             random_state: Seed or :class:`numpy.random.Generator`. Defaults to
                 ``None``, which takes a random seed from the system.
 
         Returns:
-            A tuple ``(X, y, category_configs)`` with rows in ascending order of
-            their index. ``X`` has shape ``(n_rows, n_features)``. ``y`` has
-            shape ``(n_rows, n_targets)`` and the element type of
+            A tuple ``(X, y, category_configs)`` with the samples in ascending
+            order of their index. ``X`` has shape ``(n_samples, n_features)``.
+            ``y`` has shape ``(n_samples, n_targets)`` and the element type of
             :attr:`~vassi.containers.multi_target.MultiTargetDataset.y`. The
             configurations are those of the dataset, with every category.
 
@@ -506,11 +509,11 @@ class MultiTargetDataset:
             ValueError: If ``category_sizes`` contains a name that is not a
                 target, or not a category of its target. Also if a size is
                 negative, a fraction is above 1, or a size is too small to give
-                a row of a category that has rows.
+                a sample of a category that has samples.
             KeyError: If ``extractor`` reads a column that the trajectories do
                 not have. :class:`~vassi.containers.sampling.KernelExtractor`
                 describes the other errors of an extractor that does not fit.
-            IndexError: If an index in ``pinned`` is past the last row.
+            IndexError: If an index in ``pinned`` is past the last sample.
             ValueError: If an index in ``pinned`` is negative.
 
         Example:
@@ -645,11 +648,12 @@ class MultiTargetDataset:
 
         This is a ``k``-fold cross-validation of all targets in one call. The
         actors are divided into ``k`` folds. For each :term:`fold <Fold>`, one
-        train-test partition of the actors, ``sampling_fn`` draws rows from the
-        other folds, a copy of ``model`` is fitted to them, and the copy
+        train-test partition of the actors, ``sampling_fn`` draws
+        :term:`samples <Sample>`, single timestamps of individuals or dyads,
+        from the other folds. A copy of ``model`` is fitted to these samples and
         predicts all targets for the actors of the fold. Every element therefore
-        gets its probabilities from a model that was trained without the
-        elements of its actor.
+        gets its probabilities from a model that was trained without the elements
+        of its actor.
 
         The result does not contain the models of the folds. When you have
         chosen all settings, train the final model on all actors of this dataset
@@ -672,7 +676,7 @@ class MultiTargetDataset:
         labels and the configuration in ``sampling_fn``, in the same way in
         every fold.
 
-        The folds are those that
+        This method uses the folds that
         :meth:`~vassi.containers.multi_target.MultiTargetDataset.k_fold` returns for
         the same ``k``, ``categories``, ``group_by`` and integer
         ``random_state``. To evaluate each fold, pass its ``test.actors`` to
@@ -704,7 +708,7 @@ class MultiTargetDataset:
         ``sampling_fn``. This is needed for mutual behaviors. Directed ones,
         such as chasing, do not need it. The selection also removes the dyads
         toward individuals that are not actors in this dataset, and can remove
-        all rows of a rare category from a train part. The draw of this fold
+        all samples of a rare category from a train part. The draw of this fold
         then fails if it needs the category, possibly after classifiers of other
         folds were fitted.
 
@@ -726,8 +730,8 @@ class MultiTargetDataset:
                 this dataset, for example a
                 :class:`~vassi.containers.sampling.KernelExtractor`.
             sampling_fn: :term:`Sampling function <Sampling function>`, a
-                callable that draws training rows from the train part of a fold.
-                It is called once per fold as
+                callable that draws training samples from the train part of a
+                fold. It is called once per fold as
                 ``sampling_fn(train, extractor, random_state=seed)`` and returns
                 the features, the labels of all targets and their
                 configurations, as
@@ -743,14 +747,14 @@ class MultiTargetDataset:
                 Defaults to ``None``, which assigns each actor separately.
             balance_sample_weights: ``True``, the default, gives the categories
                 of a target the same total weight. The weights of a target sum
-                to the number of its labeled rows. In a classifier with shared
-                parameters, a target with more labels therefore has more
+                to the number of its labeled samples. In a classifier with
+                shared parameters, a target with more labels therefore has more
                 influence. ``False`` fits without weights. A callable is called
                 once per fold and target as
                 ``balance_sample_weights(labels, category_config=config)``, with
-                the :class:`np.uint8 <numpy.uint8>` codes of the rows that are
-                labeled for the target, and returns one weight per label.
-                Unlabeled rows have weight 0.
+                the :class:`np.uint8 <numpy.uint8>` codes of the samples that
+                are labeled for the target, and returns one weight per label.
+                Unlabeled samples have weight 0.
             random_state: Seed or :class:`numpy.random.Generator` for the folds,
                 the draws and the classifiers. In each fold, the draw and the
                 classifier get separate seeds that are derived from
@@ -847,8 +851,9 @@ class MultiTargetDataset:
     ) -> tuple[_ClassifierT, dict[str, CategoryConfig]]:
         """Train one model for all targets, in the same way as in a fold.
 
-        ``sampling_fn`` draws rows from all elements, and a copy of ``model`` is
-        fitted to them. The rows are checked and weighted as in
+        ``sampling_fn`` draws :term:`samples <Sample>`, single timestamps of
+        individuals or dyads, from all elements, and a copy of ``model`` is
+        fitted to them. The samples are checked and weighted as in
         :meth:`~vassi.containers.multi_target.MultiTargetDataset.k_fold_predict`.
 
         Use this method after the cross-validation, with the model, the
@@ -872,18 +877,19 @@ class MultiTargetDataset:
                 :class:`~vassi.containers.sampling.KernelExtractor`. Pass the same one
                 to :meth:`~vassi.containers.multi_target.MultiTargetDataset.predict`.
             sampling_fn: :term:`Sampling function <Sampling function>`, a
-                callable that draws training rows, as in
+                callable that draws training samples, as in
                 :meth:`~vassi.containers.multi_target.MultiTargetDataset.k_fold_predict`.
                 It is called once as
                 ``sampling_fn(dataset, extractor, random_state=seed)``, with
-                this dataset. The drawn rows have to contain every category of
-                the configurations that it returns.
+                this dataset. The drawn samples have to contain every category
+                of the configurations that it returns.
             balance_sample_weights: ``True``, the default, gives the categories
-                of a target the same total weight in the drawn rows. ``False``
-                fits without weights. A callable is called once per target as
+                of a target the same total weight in the drawn samples.
+                ``False`` fits without weights. A callable is called once per
+                target as
                 ``balance_sample_weights(labels, category_config=config)``, with
-                the labels of the rows that are labeled for the target, and
-                returns one weight per label. Unlabeled rows have weight 0.
+                the labels of the samples that are labeled for the target, and
+                returns one weight per label. Unlabeled samples have weight 0.
             random_state: Seed or :class:`numpy.random.Generator`. The draw and
                 the classifier get separate seeds that are derived from it. The
                 same integer gives the same model again if ``sampling_fn`` draws

@@ -2,13 +2,14 @@
 
 A selection :term:`scope <Scope>` is an object that names one or more actors,
 for example the resident of every cage.
-:meth:`~vassi.containers.dataset.Dataset.with_selection` takes a list of scopes as
-``actors`` and returns a dataset with the rows of these actors, or without them
-if ``discard=True``. In a dataset of dyads, the rows of an actor are those of
-the dyads in which it is the actor. Everything that is computed from the
-returned dataset, such as features, samples and scores, has only the remaining
-rows. The other animals are still read as recipients of the remaining dyads, and
-as neighbors by a :class:`~vassi.containers.sampling.NeighborExtractor`.
+:meth:`~vassi.containers.dataset.Dataset.with_selection` takes a list of scopes
+as ``actors`` and returns a dataset with the :term:`samples <Sample>` of these
+actors, or without them if ``discard=True``. A sample is one timestamp of an
+individual or a dyad. In a dataset of dyads, each sample belongs to the actor of
+its dyad. Everything that is computed from the returned dataset, such as
+features, draws and scores, has only the remaining samples. The other animals are
+still read as recipients of the remaining dyads, and as neighbors by a
+:class:`~vassi.containers.sampling.NeighborExtractor`.
 
 The list can contain scopes, actor ids and ``(group_id, actor_id)`` tuples in
 any combination, and it selects all actors that match at least one of them. An
@@ -49,10 +50,10 @@ class Actor:
 
     Put it into the list that you pass as ``actors`` to
     :meth:`~vassi.containers.dataset.Dataset.with_selection` or
-    :meth:`~vassi.containers.group.Group.with_selection`. The list can also contain
-    other scopes and plain ids. The scope matches every row whose actor has this
-    id, in any :term:`group <Group>`, a set of individuals observed together. A
-    plain id has the same effect.
+    :meth:`~vassi.containers.group.Group.with_selection`. The list can also
+    contain other scopes and plain ids. The scope matches every sample whose
+    actor has this id, in any :term:`group <Group>`, a set of individuals
+    observed together. A plain id has the same effect.
 
     ``Actor(actor)`` takes the actor id. Write an id as :class:`int` for integer
     ids and as :class:`str` for categorical ids, which are names from a fixed
@@ -150,7 +151,7 @@ class Group:
     :meth:`~vassi.containers.dataset.Dataset.with_selection` to select several actors
     of a :term:`group <Group>`, a set of individuals observed together, and
     write the group id only once. The scope maps group ids to actors.
-    ``Group({"cage_1": ["a", "b"]})`` selects the same rows as
+    ``Group({"cage_1": ["a", "b"]})`` selects the same samples as
     ``SpecificActor("cage_1", "a")`` and ``SpecificActor("cage_1", "b")``.
 
     A key is a group id. A value is one actor id, an

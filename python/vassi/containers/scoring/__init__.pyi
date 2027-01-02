@@ -2,13 +2,14 @@
 
 The two functions of this module take numpy arrays of category codes, without a
 container or a :class:`~vassi.containers.CategoryConfig`.
-:func:`~vassi.containers.scoring.compute_balanced_weights` computes one weight per
-sample, with which every category in the array has the same total weight. It also
-takes the labels of several targets, with one column per target.
-:func:`~vassi.containers.scoring.f1_score` computes the F1 score of each category from
-the true and the predicted codes. Both follow the corresponding function of
-``scikit-learn``, but take the number of categories as an argument. Categories
-that do not occur in the arrays then count as well.
+:func:`~vassi.containers.scoring.compute_balanced_weights` computes one weight
+per :term:`sample <Sample>`, with which every category in the array has the same
+total weight. A sample is one timestamp of an individual or a dyad. The function
+also takes the labels of several targets, with one column per target.
+:func:`~vassi.containers.scoring.f1_score` computes the F1 score of each
+category from the true and the predicted codes. Both follow the corresponding
+function of ``scikit-learn``, but take the number of categories as an argument.
+Categories that do not occur in the arrays then count as well.
 
 Use :func:`~vassi.containers.scoring.compute_balanced_weights` to train on labels in
 which some categories are much rarer than others, if the ``fit`` method of the
@@ -40,7 +41,8 @@ def compute_balanced_weights(
 ) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
     """Compute sample weights that give each category the same total weight.
 
-    The weight of a sample is
+    The weight of a :term:`sample <Sample>`, one timestamp of an individual or a
+    dyad, is
     :math:`n_{\\text{samples}} / (n_{\\text{categories}} \\cdot \\text{count}[c])`,
     where :math:`c` is its category code. The weights of every category that
     occurs in ``y`` then have the same sum. Pass them to the ``fit`` method of a
@@ -146,8 +148,8 @@ def f1_score(
         y_true: A :class:`np.uint8 <numpy.uint8>` array of true category codes,
             each in ``[0, n_categories)``. For labels with
             :term:`unlabeled <Unlabeled>` timestamps, which do not have a
-            category, pass ``y[labeled].astype(np.uint8)`` and the same rows of
-            ``y_pred``.
+            category, pass ``y[labeled].astype(np.uint8)``, and
+            ``y_pred[labeled]`` as ``y_pred``.
         y_pred: A :class:`np.uint8 <numpy.uint8>` array of predicted category
             codes, each in ``[0, n_categories)``. It has the length of
             ``y_true``.

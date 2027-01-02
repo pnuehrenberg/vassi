@@ -9,9 +9,9 @@ The example uses the tracks of the three arena rats in `rats.arrow`
 (`feature_config.md`). The script loads the tracks as a `Dataset` of dyads, the ordered
 pairs of an actor and a recipient. A `KernelExtractor` contains the kernel, the compiled
 form of the config, and assigns the columns of the dataset to its sources. A `Sampler`
-draws rows of the dataset and computes their features with the extractor. If the dataset
-has annotations, here from `observations.arrow` (`import_annotations.md`), the sampler can
-also return a label for each row.
+draws samples of the dataset and computes their features with the extractor. If the
+dataset has annotations, here from `observations.arrow` (`import_annotations.md`), the
+sampler can also return a label for each sample.
 
 `running_a_kernel.md` is shorter and computes the features of a single group from numpy
 arrays. `sampling.md` describes all draws of the `Sampler`.
@@ -222,14 +222,14 @@ print(extractor.num_features)  # 151
 
 ### 4. Feature matrix (`Sampler.sample`)
 
-`sample(size, extractor)` draws rows and computes their features. A row is one timestamp
-of one dyad. The size `1.0` is a fraction and stands for all rows. An integer is a
-number of rows. The rows of the matrix are in the order of the dataset. For the size
-`1.0`, `dataset.element_ranges()` lists the first row of each dyad and the row after its
-last one.
+`sample(size, extractor)` draws samples and computes their features. A sample is one
+timestamp of one dyad. The size `1.0` is a fraction and stands for all samples. An
+integer is a number of samples. The matrix has one row per sample, in the order of the
+dataset. For the size `1.0`, `dataset.element_ranges()` lists the first row of each dyad
+and the row after its last one.
 
 The call returns two values, the matrix and a new sampler. The new sampler excludes the
-rows that were drawn. Neither of the two contains labels.
+drawn samples. Neither of the two contains labels.
 
 ```python
 X, _ = dataset.sampler(random_state=0).sample(1.0, extractor)
@@ -269,14 +269,14 @@ With `gaps="unlabeled"`, timestamps outside all intervals do not get a label. `y
 then a float32 array with NaN at these timestamps.
 
 `sample_by_categories` is the only draw that also returns labels. It takes a size for
-each category, here 30 rows of approach and 30 of background. In this way, a rare
-behavior gets as many rows as a frequent one. If a category has fewer rows than its size,
-all of them are returned without an error.
+each category, here 30 samples of approach and 30 of background. In this way, a rare
+behavior gets as many samples as a frequent one. If a category has fewer samples than
+its size, all of them are returned without an error.
 
 The extractor stays the same. The call returns `((X, y, config), new_sampler)`. `y`
-contains a code for the category of each row, and `config` is the `CategoryConfig` for
-these codes. It contains the categories that you gave a size, in the order of the config
-of the dataset.
+contains a code for the category of each sample, and `config` is the `CategoryConfig`
+for these codes. It contains the categories that you gave a size, in the order of the
+config of the dataset.
 
 ```python
 (X, y, cfg), _ = annotated.sampler(random_state=0).sample_by_categories(
@@ -295,10 +295,10 @@ A `WindowedKernel` computes statistics of each feature over a window of timestam
 example its mean and its maximum. Pass it to `build_arena_extractor` in place of the
 kernel. The calls of `sample` and `sample_by_categories` stay the same.
 
-`window_size` is an odd number of timestamps, centered on the timestamp of the row. The
-window contains only timestamps of the same dyad and is shorter at the start and the end
-of the dyad. The statistics are `"min"`, `"max"`, `"mean"`, `"median"` and quantiles such
-as `("quantile", 0.9)`.
+`window_size` is an odd number of timestamps, centered on the timestamp of the sample.
+The window contains only timestamps of the same dyad and is shorter at the start and the
+end of the dyad. The statistics are `"min"`, `"max"`, `"mean"`, `"median"` and quantiles
+such as `("quantile", 0.9)`.
 
 The number of features is multiplied by the number of statistics, here from 151 to 302.
 The columns of one feature are next to each other, first the mean and then the maximum.
@@ -310,7 +310,7 @@ A part is a pair of fractions, its start and its end. For example,
 `slices=[(0.0, 1.0), (1 / 3, 2 / 3)]` stands for the whole window and its middle third.
 In this way, one `WindowAggregator` gives statistics over a long and a short window. At
 the start and the end of a dyad, the fractions refer to the shorter window, and its
-middle third may not contain the timestamp of the row.
+middle third may not contain the timestamp of the sample.
 
 ```python
 from vassi.postural_features.window import WindowAggregator, WindowedKernel
@@ -365,12 +365,13 @@ print(arena_and_distance.names()[-1])  # distance: max[window=31](...)
 ## Features toward the nearest neighbors (`NeighborExtractor`)
 
 If your labels belong to single animals, load the tracks with
-`element_type="individual"`. A row is then one timestamp of one rat, and the annotations
-name an actor without a recipient (`import_annotations.md`). A `NeighborExtractor`
-computes the features of this rat toward its `k` nearest neighbors at the timestamp. It
-uses an extractor for dyads, with the rat as the actor and a neighbor as the recipient.
-The columns of the nearest neighbor come first. A feature with a window reads the tracks
-of the same neighbor in the whole window, also where another rat is closer.
+`element_type="individual"`. A sample is then one timestamp of one rat, and the
+annotations name an actor without a recipient (`import_annotations.md`). A
+`NeighborExtractor` computes the features of this rat toward its `k` nearest neighbors
+at the timestamp. It uses an extractor for dyads, with the rat as the actor and a
+neighbor as the recipient. The columns of the nearest neighbor come first. A feature
+with a window reads the tracks of the same neighbor in the whole window, also where
+another rat is closer.
 
 The example combines the speeds of the rat with its distances to two neighbors. The
 speeds are in a separate extractor, because the `NeighborExtractor` would repeat them
@@ -442,9 +443,9 @@ print(X_around.shape)  # (1440, 232): 151 features of the dyad, 81 distances
 ```
 
 - **Possible neighbors.** All animals with which the dataset was created can be
-  neighbors. `with_selection`, `split` and `k_fold` choose the rows, and the animals that
-  they leave out stay neighbors. To exclude an animal with incorrect tracks altogether,
-  leave it out of `rats.arrow`.
+  neighbors. `with_selection`, `split` and `k_fold` choose the samples, and the animals
+  that they leave out stay neighbors. To exclude an animal with incorrect tracks
+  altogether, leave it out of `rats.arrow`.
 - **Fewer than `k` neighbors.** The columns of the missing neighbors are NaN. The random
   forests of scikit-learn, XGBoost and `SharedTreesClassifier` accept NaN. Some other
   classifiers, such as `LogisticRegression`, raise an error.
@@ -474,15 +475,15 @@ Pass `group_by=by_group(annotated)` to `annotated.split`, and `group_by=by_group
 to `k_fold` and `k_fold_predict` of the train side. The mapping gives each group a
 separate block. If groups share animals, give them the same block. The rats here are in
 both sessions, and a test needs further groups with other rats. The selection in step 2
-of `training_a_classifier.md` leaves out rows by their recipient and not by their
+of `training_a_classifier.md` leaves out samples by their recipient and not by their
 neighbors.
 
 ## Probabilities from another model (`with_predictions`)
 
 `predict` needs a model with the methods of the `Classifier` interface
-(`training_a_classifier.md`). For any other model, compute the features of all rows with
-`sample(1.0, extractor)` and run the model on them. The rows are in the order of the
-dataset. Then attach the probabilities with
+(`training_a_classifier.md`). For any other model, compute the features of all samples
+with `sample(1.0, extractor)` and run the model on them. The samples are in the order of
+the dataset. Then attach the probabilities with
 `annotated.with_predictions(probabilities, category_config=config)`. The array has the
 shape `(num_samples, n_categories)` and the type float32 or float64. Its columns have
 the order of the categories in `config`. For several targets, `with_predictions` takes
@@ -491,9 +492,9 @@ one matrix per target.
 A wrong shape, NaN, or a negative or infinite value raises an error. Values above 1 do
 not, and neither do these mistakes:
 
-- **Rows of other actors.** A matrix does not contain the ids of the actors. If it comes
-  from other actors with the same number of rows, `with_predictions` accepts it. Attach
-  a matrix to the dataset from which you computed the features.
+- **Samples of other actors.** A matrix does not contain the ids of the actors. If it
+  comes from other actors with the same number of samples, `with_predictions` accepts
+  it. Attach a matrix to the dataset from which you computed the features.
 - **Matrices in another order.** `predict_proba` returns one matrix per target, in the
   order of the columns of `y`. If matrices of equal shape are in another order, each
   target gets the probabilities of another one.
@@ -503,16 +504,16 @@ not, and neither do these mistakes:
 ### Wrong results without an error
 
 - **Groups that are smaller than those of the training.** With fewer than `k` neighbors,
-  some columns are NaN. A model that was trained without NaN predicts these rows without
-  an error. Choose `k` by the smallest group that you want to predict.
-- **`sample(1)` for all rows.** An integer is a number of rows, and `sample(1)` returns a
-  single one. Use `sample(1.0)`.
+  some features of a sample are NaN. A model that was trained without NaN predicts such
+  samples without an error. Choose `k` by the smallest group that you want to predict.
+- **`sample(1)` for all samples.** An integer is a number of samples, and `sample(1)`
+  returns a single one. Use `sample(1.0)`.
 - **A second draw from the same sampler.** A draw does not change the sampler, and the
-  same call returns the same rows again. To get other rows, use the sampler that the
-  first draw returned. `sampling.md` shows this.
-- **`Global` for an array that differs between animals or sessions.** All rows are
-  computed with the same array. Use `Actor`, `Recipient`, `Dyad` or `Group` from
-  `source_scope`.
+  same call returns the same samples again. To get other samples, use the sampler that
+  the first draw returned. `sampling.md` shows this.
+- **`Global` for an array that differs between animals or sessions.** The features of
+  all samples are computed with the same array. Use `Actor`, `Recipient`, `Dyad` or
+  `Group` from `source_scope`.
 - **Landmarks or keypoints in another order than in the config.** The kernel reads the
   points by their position. The features are then computed from the wrong points.
 - **A kernel without a recipient on a dataset of dyads.** The features of all dyads of

@@ -15,15 +15,17 @@ about the pair, such as when these two animals fight.
 :class:`~vassi.containers.scoping.interaction_scope.AnyDyad` matches a timestamp if
 one of the dyads with the same actor is annotated with one of the categories.
 Use it for questions about the actor, such as when it fights with anyone.
-Neither of them uses the behavior of another actor. To draw rows of fish A while
-fish C attacks fish B, find the row indices from the annotations yourself and
-pass them to :meth:`~vassi.containers.sampling.Sampler.sample_from`.
+Neither of them uses the behavior of another actor. To draw
+:term:`samples <Sample>` of fish A while fish C attacks fish B, find their indices
+from the annotations yourself and pass them to
+:meth:`~vassi.containers.sampling.Sampler.sample_from`. A sample is one timestamp
+of one dyad.
 
 New users can start with
 :class:`~vassi.containers.scoping.interaction_scope.ThisDyad`, and take
-:class:`~vassi.containers.scoping.interaction_scope.AnyDyad` if it does not matter
-which recipient the behavior is directed at. To draw a number of rows for each
-category, call :meth:`~vassi.containers.sampling.Sampler.sample_by_categories`, which
+:class:`~vassi.containers.scoping.interaction_scope.AnyDyad` if the recipient of
+the behavior does not matter. To draw a number of samples for each category,
+call :meth:`~vassi.containers.sampling.Sampler.sample_by_categories`, which
 takes the names of the categories without a scope.
 
 :mod:`~vassi.containers.scoping.selection_scope` selects the actors of a dataset, and

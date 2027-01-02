@@ -352,18 +352,18 @@ print(choice.summary)
 `scoring_function`, for each level and for each category. If it is not above 0, keep the
 first one. A gain in the mean can hide a loss at one level.
 
-`cv` shows one division into folds and one draw of the training rows. To see how much the
-gain changes with them, repeat the cross-validation with other seeds, and pass all
+`cv` shows one division into folds and one draw of the training samples. To see how much
+the gain changes with them, repeat the cross-validation with other seeds, and pass all
 results, as in `{0: cv, 1: cv_1, 2: cv_2}`. The summary then also has the 95 % interval of
 the gain, from `low` to `high`.
 
 ## Final evaluation on the test side
 
 Do this once, after all settings are chosen. `model` was trained on the whole train side
-in step 5 of `training_a_classifier.md`, and `cfg` is the config of its training rows.
-`predict` adds the probabilities, and `label` applies the chosen settings. If the
-probabilities come from a model outside vassi, use `test.with_predictions(...)` in place
-of `test.predict(...)`. Report the other two F1 levels too.
+in step 5 of `training_a_classifier.md`, and `cfg` is the config of its training
+samples. `predict` adds the probabilities, and `label` applies the chosen settings. If
+the probabilities come from a model outside vassi, use `test.with_predictions(...)` in
+place of `test.predict(...)`. Report the other two F1 levels too.
 
 ```python
 final = label(test.predict(model, extractor, category_config=cfg), **choice.option)
@@ -451,5 +451,5 @@ argmax = smoothed.discretize()
 - `reviewing_observations.md` shows the predictions in the video, and corrects intervals.
 - `several_targets.md` smooths, cleans and evaluates the predictions of several behaviors
   that can occur at the same time.
-- `searching_for_settings.md` searches for settings of the model, the training rows and
-  the postprocessing.
+- `searching_for_settings.md` searches for settings of the model, the training samples
+  and the postprocessing.

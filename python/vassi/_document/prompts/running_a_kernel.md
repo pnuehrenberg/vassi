@@ -10,7 +10,7 @@ kernel, the object that computes the features, and puts the arrays into a
 `vassi.postural_features.InputData`. It then computes the features of all six dyads, the
 ordered pairs of an actor and a recipient.
 
-If you have many groups, or want to draw training rows, use a dataset
+If you have many groups, or want to draw training samples, use a dataset
 (`extraction_pipeline.md`).
 
 <!-- agent-only -->
@@ -208,5 +208,5 @@ sparse = kernel.compute(
 The loop in step 4 is enough for one group and for tests. For many groups, or for
 training data, load the tracks as a `vassi.containers.dataset.Dataset`, built with
 `element_type="dyad"`. A `KernelExtractor` then computes the features of every dyad in
-every group with the same kernel, and a `Sampler` draws the rows that you need.
+every group with the same kernel, and a `Sampler` draws the samples that you need.
 `extraction_pipeline.md` shows both.

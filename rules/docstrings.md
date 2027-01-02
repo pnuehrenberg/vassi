@@ -124,8 +124,8 @@ stored value and inherited methods do not need one.
   the type of the result.
 - Convert a numpy number with `float()` or `int()`, which prints `1.0` in place of
   `np.float64(1.0)`. Leave out a `dtype` that is the default.
-- An example that trains a classifier uses few rows and small settings. Say in a comment that
-  real data need larger ones.
+- An example that trains a classifier uses few samples and small settings. Say in a comment
+  that real data need larger ones.
 
 ## Functions in `vassi.doc_fixtures`
 

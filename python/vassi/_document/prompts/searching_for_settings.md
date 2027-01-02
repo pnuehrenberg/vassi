@@ -1,8 +1,8 @@
 # Searching for better settings
 
-Search for better settings of your classifier, and find out whether they are better than
-the ones that you use now. The settings can belong to the features, the training rows,
-the model or the postprocessing.
+Search for better settings of your classifier, and compare them with the ones that you
+use now. The settings can belong to the features, the training samples, the model or the
+postprocessing.
 
 A search runs many trials. Each trial takes one combination of settings, runs a
 cross-validation with it, and gets a score. [Optuna](https://optuna.org), the library
@@ -63,8 +63,8 @@ Pull the page of any other symbol in full before you use it. Read
 
 > I have a random forest for approach, following and attack of my arena rats. Search on
 > my training rats for better settings of the forest, of a window for the features and of
-> the number of background rows. Tell me whether they are better than the ones that I use
-> now, at all three F1 levels. My test rat is for the final evaluation.
+> the number of background samples. Tell me whether they are better than the ones that I
+> use now, at all three F1 levels. My test rat is for the final evaluation.
 <!-- /agent-only -->
 
 ## Decide first
@@ -96,7 +96,7 @@ have seen the results, you tend to choose the one that fits them.
   further one. The part of chance in the best score grows with their number.
 - **Number of candidates.** The candidates are the best trials of the search. Step 5
   compares them with the present settings on new seeds, which give other folds and
-  training rows. The best trial of the search is often not the best one there.
+  training samples. The best trial of the search is often not the best one there.
 - **Number of seeds.** Each combination of a setting and a seed takes as long as one
   trial. More seeds make the 95 % interval of a difference narrower. With many seeds, it
   is above 0 even for a gain that is too small to matter. Choose their number before the
@@ -122,7 +122,7 @@ quick run.
 `ForestParams` contains the arguments of the random forest. The first lines name each
 setting and its type, and `define` gives it a range or a fixed value. `suggest_int`
 searches an integer in a range, and `suggest_float` a decimal number. `assign` sets a
-fixed value. With `n_jobs=-1`, the forest uses all CPUs. With few training rows, 1 is
+fixed value. With `n_jobs=-1`, the forest uses all CPUs. With few training samples, 1 is
 faster.
 
 ```python
@@ -145,7 +145,7 @@ class ForestParams(Params):
 front of a setting, as in `forest-min_samples_leaf`. With `suggest_bool`, the search
 tries the features with and without a window ("Statistics over a window" in
 `extraction_pipeline.md`). `ParamsFeatureAggregator` contains the settings of the window.
-`balance_sample_weights` is `False`, because the number of background rows sets the
+`balance_sample_weights` is `False`, because the number of background samples sets the
 balance here. To compare weights too, set it with `suggest_bool`.
 
 ```python
@@ -153,13 +153,13 @@ from vassi.optimization import ParamsFeatureAggregator, ParamsPipeline
 
 
 class SearchParams(ParamsPipeline):
-    background_rows: int
+    background_samples: int
 
     @classmethod
     def define(cls, space: ParameterSpace) -> None:
         forest = ForestParams.init_from(space.subspace("forest"))
         space.assign("params_classifier", forest)
-        space.suggest_int("background_rows", 30, 120)
+        space.suggest_int("background_samples", 30, 120)
         space.assign("balance_sample_weights", False)
         if space.suggest_bool("use_sliding_window_features"):
             window = ParamsFeatureAggregator.init_from(space.subspace("window"))
@@ -176,7 +176,7 @@ one of these three is outside its range, change the range in `PARAM_DEFAULTS` of
 ```python
 present = {
     "forest-min_samples_leaf": 1,
-    "background_rows": 60,
+    "background_samples": 60,
     "use_sliding_window_features": False,
 }
 ```
@@ -196,14 +196,14 @@ def build_extractor(params):
 ```
 
 The second one returns the sampling function from step 4 of `training_a_classifier.md`,
-with the number of background rows of the trial. For a mutual behavior, draw from
+with the number of background samples of the trial. For a mutual behavior, draw from
 `dataset.with_selection(dataset.actors, include_recipients=True)` in place of `dataset`
 (step 2 of that guide).
 
 ```python
 def build_sampling_fn(params):
     sizes = {"approach": 60, "following": 60, "attack": 60}
-    sizes["background"] = params.background_rows
+    sizes["background"] = params.background_samples
 
     def sampling_fn(dataset, extractor, *, random_state=None):
         drawn, _ = dataset.sampler(random_state=random_state).sample_by_categories(
@@ -318,7 +318,7 @@ print(trials.select("trial", "value", "^f1_foreground.*$"))
 ### 5. Best trials against the present settings (`compare_settings`)
 
 `compare_settings` runs a new cross-validation for each setting and seed. A seed decides
-the folds, the training rows and the random numbers of the models. For one seed, all
+the folds, the training samples and the random numbers of the models. For one seed, all
 settings have the same folds. `from_best_trials` returns the settings of the best trials,
 here of two, under names such as `trial 4`. If trial 0 is one of them, its difference
 is 0.
@@ -387,7 +387,7 @@ Report every loss, also one within the limit.
 
 The seeds are new, but the animals are those of the search, and the candidates were
 chosen for their scores on them. Expect a smaller gain on new animals. The 95 % interval
-shows only how much the difference changes with the folds, the rows and the models.
+accounts only for the random variation of the folds, the samples and the models.
 
 ### 6. Final model and test side (`AnnotatedDataset.fit`)
 

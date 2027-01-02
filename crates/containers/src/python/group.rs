@@ -489,7 +489,7 @@ impl PyGroup {
     }
 
     //  @pyi-doc:Group.sampler:python/vassi/containers/group/__init__.pyi
-    /// Create a sampler that draws rows from this group.
+    /// Create a sampler that draws samples from this group.
     #[pyo3(signature = (*, random_state=None))]
     fn sampler(
         self_: &Bound<'_, Self>,

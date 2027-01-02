@@ -193,7 +193,7 @@ class Individual:
 
         Warning:
             Whole numbers in another unit, such as seconds, are read as
-            timestamps and label the wrong rows without an error. If all
+            timestamps and label the wrong ones without an error. If all
             intervals lie outside the timestamps of this individual, the method
             does not raise an error either. Every timestamp is then background,
             or unlabeled with ``gaps="unlabeled"``.
@@ -382,10 +382,10 @@ class Individual:
 
         Returns:
             A list with one dict per interval, in the order of the timestamps.
-            ``"global_start"`` is the row of its first timestamp, counted from
-            0. ``"len"`` is its number of timestamps. ``"category_code"`` is the
-            position of its category in the configuration of the annotations, or
-            ``None`` for timestamps without a label. All timestamps of an
+            ``"global_start"`` is the position of its first timestamp, counted
+            from 0. ``"len"`` is its number of timestamps. ``"category_code"`` is
+            the position of its category in the configuration of the annotations,
+            or ``None`` for timestamps without a label. All timestamps of an
             individual without annotations have ``None``.
 
         Example:
@@ -627,7 +627,7 @@ class PredictedIndividual(Individual):
         configuration can differ from the one of the annotations,
         :attr:`~vassi.containers.individual.AnnotatedIndividual.category_config`. A
         configuration that a :class:`~vassi.containers.sampling.Sampler` returned
-        contains only the sampled categories.
+        contains only the categories named in the ``category_sizes`` of the draw.
         """
         ...
 
@@ -739,8 +739,8 @@ class PredictedIndividual(Individual):
 
         Args:
             window_size: Length of the window in timestamps, a positive odd
-                number. The window is centered on the timestamp that is
-                computed. With ``1``, the probabilities stay the same.
+                number. The window is centered on the current timestamp. With
+                ``1``, the probabilities stay the same.
             mode: Value that is computed from each window. Either ``"min"``,
                 ``"max"``, ``"mean"`` or ``"median"``, or a tuple
                 ``("quantile", q)`` with ``q`` in ``[0, 1]``.
@@ -1018,7 +1018,7 @@ class AnnotatedPredictedIndividual(AnnotatedIndividual):
         The configuration can differ from the one of the annotations,
         :attr:`~vassi.containers.individual.AnnotatedIndividual.category_config`. A
         configuration that a :class:`~vassi.containers.sampling.Sampler` returned
-        contains only the sampled categories.
+        contains only the categories named in the ``category_sizes`` of the draw.
         """
         ...
 

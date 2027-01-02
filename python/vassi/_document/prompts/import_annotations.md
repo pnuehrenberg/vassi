@@ -81,9 +81,9 @@ Confirm with the user whatever the request leaves open. Ask for the timestep, fo
 overlapping labels, for the scored time, and whether the stops are inclusive. Do not
 assume them.
 <!-- /agent-only -->
-Settle these points before you write code. With a wrong timestep, or with actor and
-recipient swapped, the wrong rows get the labels. `with_annotations` does not raise an
-error, and a classifier is trained on wrong labels.
+Settle these points before you write code. With a wrong timestep, the wrong timestamps
+get the labels. With actor and recipient swapped, the wrong dyads get them.
+`with_annotations` does not raise an error, and a classifier is trained on wrong labels.
 
 - **Unit of the bounds and the timestep.** The bounds are a time, for example the
   seconds of BORIS, or already the timestamps of the loaded tracks, which are whole
@@ -526,7 +526,7 @@ partly = tracked.with_annotations(
 ## Next step
 
 `extraction_pipeline.md` computes the features of the annotated dataset and draws the
-training data `(X, y)`, with a chosen number of rows for each category. `sampling.md`
+training data `(X, y)`, with a chosen number of samples for each category. `sampling.md`
 explains the `Sampler` in detail, and `feature_config.md` describes how to define the
 features. For a dataset with several targets, continue with `several_targets.md` after
 `extraction_pipeline.md`.

@@ -20,7 +20,7 @@ already use them for one target, the table shows the differences.
 |---|---|---|
 | Annotations | a table and a `CategoryConfig` | a dict of tables and a dict of configs |
 | Dataset | `AnnotatedDataset` | `MultiTargetDataset` |
-| Labels `y` | one code per row | one column of codes per target |
+| Labels `y` | one code per sample | one column of codes per target |
 | Draw | `Sampler.sample_by_categories` | `MultiTargetDataset.sample_by_categories` |
 | Classifier | for example a random forest | `SharedTreesClassifier` or `OneClassifierPerTarget` |
 | Smoothing and cleaning | methods of the predictions | the same methods within `map_targets` |
@@ -100,7 +100,7 @@ other points before you write code. The lists in `training_a_classifier.md` and
 - **Order of the targets.** The columns of `y` and the matrices of the classifier belong
   to the targets by position. The folds can also change with the order. Use the same
   order in all scripts.
-- **Number of rows.** Each category of each target has a size in the draw (step 2).
+- **Number of samples.** Each category of each target has a size in the draw (step 2).
 - **Classifier.** One model for all targets, or a separate one for each (step 3).
 - **Settings for each target.** The smoothing window, the thresholds and the limits for
   gaps and durations. For dyads, also decide for each target whether an actor can show
@@ -153,16 +153,16 @@ sessions.
 train, test = labeled.split(0.67, group_by=by_animal(labeled), random_state=0)
 ```
 
-### 2. Training rows for all targets (`sample_by_categories`)
+### 2. Training samples for all targets (`sample_by_categories`)
 
-A row is one timestamp of one dyad, and it is the same row in every target.
-`sampling_fn` draws rows from a dataset. `k_fold_predict` in step 3 and `fit` in steps 6
-and 7 call it. `sample_by_categories` takes a size for each category of each target. It
-draws the targets one after the other, computes the features of the drawn rows once, and
-returns them with the labels of all targets. An integer is a number of rows, and `1.0`
-stands for all rows of the category. The labels have one column for each target, with
-NaN where the target is unlabeled. The last lines of the block draw once, to check the
-function.
+A sample is one timestamp of one dyad, and it is the same sample in every target.
+`sampling_fn` draws samples from a dataset. `k_fold_predict` in step 3 and `fit` in
+steps 6 and 7 call it. `sample_by_categories` takes a size for each category of each
+target. It draws the targets one after the other, computes the features of the drawn
+samples once, and returns them with the labels of all targets. An integer is a number of
+samples, and `1.0` stands for all samples of the category. The labels have one column
+for each target, with NaN where the target is unlabeled. The last lines of the block
+draw once, to check the function.
 
 ```python
 SIZES = {
@@ -180,8 +180,8 @@ print(X.shape[1])  # 151 features
 print(y.shape[1])  # 2 targets
 ```
 
-A row that is drawn for approach also has a label for contact, and counts toward the
-sizes of contact. A category can also get more rows than its size.
+A sample that is drawn for approach also has a label for contact, and counts toward the
+sizes of contact. A category can also get more samples than its size.
 
 For a behavior that counts for both animals, draw from
 `dataset.with_selection(dataset.actors, include_recipients=True)` in place of `dataset`
@@ -192,8 +192,8 @@ For a behavior that counts for both animals, draw from
 `SharedTreesClassifier` is one XGBoost model for all targets. Use it for targets that
 have two categories each and depend on the same features. For other targets,
 `OneClassifierPerTarget(classifier)` takes a classifier for one target, such as a random
-forest, and fits a copy of it to each target. Both accept rows in which some targets are
-unlabeled.
+forest, and fits a copy of it to each target. Both accept samples in which some targets
+are unlabeled.
 
 `k_fold_predict` works as for one target. In each fold, one model is trained for all
 targets and predicts the held-out rats. `dataset` in `sampling_fn` contains the other
@@ -217,14 +217,15 @@ cv = train.k_fold_predict(
   contact, leave this target out of the dataset.
 - **Weights.** By default, the categories of a target get the same total weight, and
   unlabeled entries get the weight 0. A function passed as `balance_sample_weights` is
-  called for one target at a time, with only the labeled rows of this target. Its weights
-  should be about 1 on average. With much smaller ones, `SharedTreesClassifier` can give
-  every row the same probability. If the classifier in `OneClassifierPerTarget` has a
-  setting for weights, see "Weights for the rows" in `training_a_classifier.md`.
+  called for one target at a time, with only the labeled samples of this target. Its
+  weights should be about 1 on average. With much smaller ones, `SharedTreesClassifier`
+  can give every sample the same probability. If the classifier in
+  `OneClassifierPerTarget` has a setting for weights, see "Weights for the samples" in
+  `training_a_classifier.md`.
 - **Threads.** Keep `n_jobs` small. `predict` calls the model once per dyad, and each
   call takes longer with many threads.
 - **Classifiers of scikit-learn.** `RandomForestClassifier` can also learn several
-  targets by itself. It then needs a label for every target in every row. Pass
+  targets by itself. It then needs a label for every target in every sample. Pass
   `balance_sample_weights=False` here and to `fit` in steps 6 and 7.
 - **Labels from the sampling function.** It may fill in labels where the dataset is
   unlabeled, for example to count distant pairs as `none`. Fill in only labels that you
@@ -374,7 +375,7 @@ class TreeParams(Params):
   `categories` (step 3). For a split, two animals have to show it. Leave the target out if
   only one does.
 - **`ValueError: fold ...: target "...": sampling_fn drew no row of ...`.** The training
-  part of the fold does not have rows of the category. Only one animal shows it, for
+  part of the fold does not have samples of the category. Only one animal shows it, for
   example. `fit` raises the same error without the number of a fold.
 - **`ValueError: the classifier takes no weight per label ...`**, or
   **`... takes no unlabeled samples ...`.** Wrap the classifier in

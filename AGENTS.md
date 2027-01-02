@@ -122,6 +122,8 @@ messages, comments and documentation:
 - A **group** is a set of animals that were observed together. Do not call it a recording.
 - A **timestamp** is one point in time. Do not call it a frame. The data can come from any
   source, also without a video.
+- A **sample** is one timestamp of one individual or dyad, with its features and, if it is
+  annotated, its label. Write "row" only for a row of an array or a table.
 - A dyad has an **actor** and a **recipient**. A **neighbor** is any other animal of the group.
 
 Write American English in short sentences with everyday words. Do not put a dash between

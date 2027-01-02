@@ -1522,7 +1522,7 @@ class ShiftedVector(ShiftedExpression[Vector]):
         """
         ...
     def divide_dt(self) -> ShiftedVector:
-        """Divide each feature by the time between its samples.
+        """Divide each feature by the time between the values that it reads.
 
         The result is a rate per timestamp. The displacement of a point between
         two timestamps, for example, becomes its velocity. Multiply by the
@@ -1536,11 +1536,11 @@ class ShiftedVector(ShiftedExpression[Vector]):
         :func:`~vassi.postural_features.common.velocity` does all of these steps in
         one call, over a window that is centered on the timestamp.
 
-        A sample is a value that is read at one timestamp. The time of a
-        feature runs from the earliest to the latest sample that it combines.
-        With samples at the offsets ``-2`` and ``1``, it is ``3`` timestamps.
-        With a single sample, it is the size of the shift. The offset of a
-        sample follows from these rules:
+        A feature reads each value at one timestamp. The time of a feature runs
+        from the earliest to the latest value that it combines. With values at
+        the offsets ``-2`` and ``1``, it is ``3`` timestamps. With a single
+        value, it is the size of the shift. The offset of a value follows from
+        these rules:
 
         - Several shifts in a row add up.
         - An operand without a shift has the offset ``0``.
@@ -2430,7 +2430,7 @@ class ShiftedScalar(ShiftedExpression[Scalar]):
         """
         ...
     def divide_dt(self) -> ShiftedScalar:
-        """Divide each feature by the time between its samples.
+        """Divide each feature by the time between the values that it reads.
 
         The result is a rate per timestamp. The distance that a point covers
         between two timestamps, for example, becomes its speed. Multiply by the
@@ -2443,11 +2443,11 @@ class ShiftedScalar(ShiftedExpression[Scalar]):
         scalar, :func:`~vassi.postural_features.common.gradient` do all of these
         steps in one call, over a window that is centered on the timestamp.
 
-        A sample is a value that is read at one timestamp. The time of a
-        feature runs from the earliest to the latest sample that it combines.
-        With samples at the offsets ``-2`` and ``1``, it is ``3`` timestamps.
-        With a single sample, it is the size of the shift. The offset of a
-        sample follows from these rules:
+        A feature reads each value at one timestamp. The time of a feature runs
+        from the earliest to the latest value that it combines. With values at
+        the offsets ``-2`` and ``1``, it is ``3`` timestamps. With a single
+        value, it is the size of the shift. The offset of a value follows from
+        these rules:
 
         - Several shifts in a row add up.
         - An operand without a shift has the offset ``0``.

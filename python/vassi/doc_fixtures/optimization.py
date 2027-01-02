@@ -10,7 +10,7 @@ parts that a trial needs:
   the feature extractor of a trial.
 - :func:`~vassi.doc_fixtures.optimization.sampling_function_by_categories`
   builds the :term:`sampling function <Sampling function>`, which draws the
-  training rows of a fold.
+  training :term:`samples <Sample>` of a fold, single timestamps of dyads.
 - :func:`~vassi.doc_fixtures.optimization.k_fold_experiment_two_cages` combines
   them with a dataset into a :class:`~vassi.optimization.KFoldExperiment`, which
   runs the trial.
@@ -75,7 +75,7 @@ class _ClassifierParams(Params):
     @override
     @classmethod
     def define(cls, space: ParameterSpace) -> None:
-        """Sample the prediction strategy."""
+        """Choose the prediction strategy."""
         _ = space.suggest_categorical("strategy", ["prior", "stratified"])
 
 
@@ -85,7 +85,7 @@ class _TrialParams(ParamsPipeline):
     @override
     @classmethod
     def define(cls, space: ParameterSpace) -> None:
-        """Sample the two switches and the parameters of the classifier."""
+        """Set the two switches, and choose the parameters of the classifier."""
         _ = space.suggest_bool("balance_sample_weights")
         _ = space.suggest_bool("use_sliding_window_features")
         space.assign("params_classifier", _ClassifierParams.init_from(space))
@@ -96,7 +96,7 @@ def params_pipeline_one_trial() -> ParamsPipeline:
 
     The parameters have these values:
 
-    - The training rows are weighted, and every category has the same total
+    - The training samples are weighted, and every category has the same total
       weight.
     - The features are aggregated over a sliding window of three timestamps, by
       minimum, mean and maximum.
@@ -229,19 +229,19 @@ def extractor_factory_keypoints() -> ExtractorFactory:
 
 
 def sampling_function_by_categories() -> SamplingFn:
-    """Build a sampling function that draws four rows of each category.
+    """Build a sampling function that draws four samples of each category.
 
-    The sampling function draws four rows of ``"approach"`` and four of
+    The sampling function draws four samples of ``"approach"`` and four of
     ``"background"`` from the training part of a fold. It calls
     :meth:`~vassi.containers.sampling.Sampler.sample_by_categories` and returns
     the tuple ``(features, labels, category_config)`` from it. The arguments are
     those that :meth:`~vassi.containers.dataset.AnnotatedDataset.k_fold_predict`
     passes. The seed of the fold is passed on to the draw, and the same seed
-    gives the same rows.
+    gives the same samples.
 
     Returns:
         A new :term:`sampling function <Sampling function>`, a function that
-        draws the training rows of a fold.
+        draws the training samples of a fold.
 
     Example:
         >>> import numpy as np
@@ -298,7 +298,7 @@ def k_fold_experiment_two_cages() -> KFoldExperiment:
     are only discretized, and the smoothing and the threshold in the parameters
     are not used. The score is :data:`~vassi.optimization.macro_f1_timestamp`.
 
-    With ``random_state=0``, the folds, the drawn rows and the score are the
+    With ``random_state=0``, the folds, the drawn samples and the score are the
     same in every run.
 
     Returns:

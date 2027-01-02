@@ -31,7 +31,7 @@ Two kinds of seeds are derived from the seed of a run:
   If several workers or ranks write one journal, their speed decides which
   trials each proposal is based on. The proposals and the best trial can then
   differ between two searches.
-- Each trial has a seed. It decides the fold split and the rows drawn for
+- Each trial has a seed. It decides the fold split and the samples drawn for
   training. :func:`~vassi.optimization.distributed.per_trial_seed` derives it
   from the seed of the run, the rank and index of the worker, and the number of
   the trial. :class:`~vassi.optimization.KFoldExperiment` gets it as
@@ -40,7 +40,7 @@ Two kinds of seeds are derived from the seed of a run:
   several workers, their speed decides which of them runs trial N. The seed is
   recorded in ``trial.user_attrs["random_state"]``. With ``same_folds``, the
   folds have the seed of the run and are the same in all trials, and only the
-  drawn rows and the models depend on the seed of the trial.
+  drawn samples and the models depend on the seed of the trial.
 
 The processes of a search share only the journal. Every rank and every worker
 opens it separately. Rank 0 creates the study in it and releases the file before
@@ -168,7 +168,7 @@ class _SearchSpec(ExperimentSpec):
     them as one object. ``rank`` and ``worker_idx`` are passed separately,
     because they differ between workers. ``param_defaults`` contains the
     bounds as the caller assigned them. A worker imports the package again and
-    would otherwise sample from the default bounds.
+    would otherwise use the default bounds.
     """
 
     params_cls: type[ParamsPipeline]
@@ -893,7 +893,7 @@ def run_optuna_hyperparameter_search(
             individual in one group, or of blocks with ``group_by``.
         sampling_function_factory: Returns the
             :term:`sampling function <Sampling function>`, which draws the
-            training rows of each fold, for the parameters of a trial. If your
+            training samples of each fold, for the parameters of a trial. If your
             function does not depend on the parameters, wrap it with
             :func:`~vassi.optimization.as_factory`.
         scoring_function: Computes the value of a trial from its postprocessed
@@ -987,9 +987,9 @@ def run_optuna_hyperparameter_search(
             ``True``, the actors are divided once, with the seed of the first
             run. Values of two trials then do not differ because of the folds,
             but the best parameters can depend on this one division. The training
-            rows and the models still have other seeds in each trial. A resumed
-            search with the same dataset has the folds of the study, also with
-            another ``random_state``.
+            samples and the models still have other seeds in each trial. A
+            resumed search with the same dataset has the folds of the study, also
+            with another ``random_state``.
         first_trials: Settings that run before the search proposes any, for
             example the ``best_params`` of an earlier study or the settings that
             you use now. The names and values are those of
@@ -1637,10 +1637,10 @@ def load_trials(study: optuna.Study) -> pl.DataFrame:
         One row per trial in the order of the study, with the columns ``trial``,
         ``value``, ``state``, ``random_state`` (the seed),
         ``postprocessing_option`` (as JSON), the F1 scores, and one per parameter
-        in the order in which the trials first sampled them. ``value`` is null for
-        a trial that failed or was interrupted, and a parameter is null if the
-        trial did not sample it. The columns of the seed, the option and the F1
-        scores are missing if no trial records them. In a trial that sampled a
+        in the order in which they first occur in the trials. ``value`` is null
+        for a trial that failed or was interrupted, and a parameter is null if
+        the trial did not use it. The columns of the seed, the option and the F1
+        scores are missing if no trial records them. In a trial that used a
         parameter with the name of another column, the cell contains the parameter.
 
     Raises:

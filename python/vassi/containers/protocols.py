@@ -6,12 +6,13 @@ value of a function. The module contains:
 - :class:`~vassi.containers.protocols.Classifier` describes a classifier for one set
   of categories. Many classifiers of ``scikit-learn`` have these methods, for
   example ``RandomForestClassifier``.
-- :class:`~vassi.containers.protocols.SamplingFn` describes a function that draws the
-  training rows of a classifier.
-- :class:`~vassi.containers.protocols.WeightingFn` describes a function that computes
-  one weight for each of these rows.
-  :func:`~vassi.containers.protocols.per_category_weighting` creates such a function
-  from a mapping with one weight per category.
+- :class:`~vassi.containers.protocols.SamplingFn` describes a function that
+  draws the training :term:`samples <Sample>` of a classifier, single timestamps
+  of individuals or dyads.
+- :class:`~vassi.containers.protocols.WeightingFn` describes a function that
+  computes one weight for each of these samples.
+  :func:`~vassi.containers.protocols.per_category_weighting` creates such a
+  function from a mapping with one weight per category.
 - :class:`~vassi.containers.protocols.MultiTargetClassifier` and
   :class:`~vassi.containers.protocols.MultiTargetSamplingFn` describe the classifier
   and the sampling function for a
@@ -96,18 +97,18 @@ class Classifier(Protocol):
       classifier does not have it before ``fit``.
 
     ``k_fold_predict`` and ``AnnotatedDataset.fit`` check the first two
-    conditions before they draw rows, and raise :exc:`TypeError` if one of them
-    is not met.
-    :func:`~vassi.containers.protocols.ensure_valid_classifier` makes the same
-    checks. Some classifiers return ``random_state`` from ``get_params`` only
-    after it was set. Both methods accept them, and ``ensure_valid_classifier``
-    raises an error until you set a seed.
+    conditions before they draw samples, and raise :exc:`TypeError` if one of
+    them is not met. :func:`~vassi.containers.protocols.ensure_valid_classifier`
+    makes the same checks. Some classifiers return ``random_state`` from
+    ``get_params`` only after it was set. Both methods accept them, and
+    ``ensure_valid_classifier`` raises an error until you set a seed.
 
-    ``fit`` of the classifier is called once per copy with the rows that the
-    sampling function drew. ``predict_proba`` is called once per element, an
-    individual or a dyad, with one row per timestamp. If a classifier permutes,
-    normalizes or calibrates its input rows, it therefore does this for each
-    element separately.
+    ``fit`` of the classifier is called once per copy with the
+    :term:`samples <Sample>` that the sampling function drew, single timestamps
+    with their features and labels. ``predict_proba`` is called once per
+    element, an individual or a dyad, with one row per timestamp. If a
+    classifier permutes, normalizes or calibrates its input samples, it
+    therefore does this for each element separately.
 
     A method ``predict`` is not needed. The labels are computed from the
     probabilities with
@@ -140,7 +141,7 @@ class Classifier(Protocol):
         *,
         sample_weight: npt.NDArray[np.float64] | None = None,
     ) -> Self:
-        """Fit this classifier to labeled rows of features and return it.
+        """Fit this classifier to the features of labeled samples and return it.
 
         ``k_fold_predict`` predicts with the object that this method returns,
         and ``AnnotatedDataset.fit`` returns this object. Both raise
@@ -154,7 +155,7 @@ class Classifier(Protocol):
                 :class:`~vassi.containers.protocols.SamplingFn` returns
                 :class:`np.uint8 <numpy.uint8>` codes, which are converted
                 before the call.
-            sample_weight: One weight per row, as a
+            sample_weight: One weight per sample, as a
                 :class:`np.float64 <numpy.float64>` array of length
                 ``n_samples``. With ``balance_sample_weights=False``, ``fit`` is
                 called without this argument. A classifier whose ``fit`` does
@@ -166,7 +167,7 @@ class Classifier(Protocol):
         self,
         X: npt.NDArray[np.float64],
     ) -> npt.NDArray[np.float64]:
-        """Return the probabilities of all categories for every row.
+        """Return the probabilities of all categories for every sample.
 
         Args:
             X: Features as a :class:`np.float64 <numpy.float64>` array of shape
@@ -215,7 +216,7 @@ class Classifier(Protocol):
 
 
 class SamplingFn[DatasetT, ExtractorT, ConfigT](Protocol):
-    """Function that draws training rows.
+    """Function that draws training samples.
 
     :meth:`~vassi.containers.dataset.AnnotatedDataset.k_fold_predict` calls it
     once per :term:`fold <Fold>`, one train/test split of the cross-validation,
@@ -223,7 +224,7 @@ class SamplingFn[DatasetT, ExtractorT, ConfigT](Protocol):
     ``dataset`` is the training part of the fold.
     :meth:`~vassi.containers.dataset.AnnotatedDataset.fit` calls it once with the
     whole dataset. The seed is an :class:`int` in ``[0, 2**32)``. Pass it to the
-    draw to get the same rows again in another run.
+    draw to get the same samples again in another run.
 
     The dataset and the extractor are passed by position, and you can choose the
     names of these two arguments. ``random_state`` is passed by name and needs
@@ -232,10 +233,11 @@ class SamplingFn[DatasetT, ExtractorT, ConfigT](Protocol):
     The function returns a tuple of features, labels and configuration, which
     :meth:`~vassi.containers.sampling.Sampler.sample_by_categories` returns as
     the first of its two results. The features are a
-    :class:`np.float64 <numpy.float64>` array with one row per drawn timestamp.
-    The labels are :class:`np.uint8 <numpy.uint8>` codes, one per row. The
+    :class:`np.float64 <numpy.float64>` array with one row per drawn
+    :term:`sample <Sample>`, a timestamp of an individual or a dyad. The labels
+    are :class:`np.uint8 <numpy.uint8>` codes, one per sample. The
     configuration is the :class:`~vassi.containers.CategoryConfig` of these
-    codes. The rows have to contain every category of the configuration, or
+    codes. The samples have to contain every category of the configuration, or
     both methods raise :exc:`ValueError`. Their examples contain such a
     function.
 
@@ -259,7 +261,7 @@ class SamplingFn[DatasetT, ExtractorT, ConfigT](Protocol):
 
 
 class WeightingFn[ConfigT](Protocol):
-    """Function that computes one weight for each training row.
+    """Function that computes one weight for each training sample.
 
     Pass it as ``balance_sample_weights`` to
     :meth:`~vassi.containers.dataset.AnnotatedDataset.k_fold_predict` or
@@ -267,11 +269,13 @@ class WeightingFn[ConfigT](Protocol):
     calls it once per :term:`fold <Fold>`, one train/test split of the
     cross-validation, and the second method calls it once. The call is
     ``weighting_fn(labels, category_config=<configuration>)``. ``labels``
-    contains the :class:`np.uint8 <numpy.uint8>` category codes of the rows drawn
-    by the sampling function, and ``category_config`` is the configuration of
+    contains the :class:`np.uint8 <numpy.uint8>` category codes of the
+    :term:`samples <Sample>` that the sampling function drew, single timestamps
+    of individuals or dyads, and ``category_config`` is the configuration of
     these codes. The methods with the same names of
     :class:`~vassi.containers.multi_target.MultiTargetDataset` call the function
-    for each target separately, with the rows that have a label for this target.
+    for each target separately, with the samples that have a label for this
+    target.
 
     The labels are passed by position, and you can choose the name of this
     argument. ``category_config`` is passed by name and needs this name.
@@ -288,7 +292,7 @@ class WeightingFn[ConfigT](Protocol):
 
     The type parameter stands for the configuration, for example
     ``WeightingFn[CategoryConfig]``. It is the type that the
-    :class:`~vassi.containers.protocols.SamplingFn` returns with the rows.
+    :class:`~vassi.containers.protocols.SamplingFn` returns with the samples.
     """
 
     def __call__(
@@ -318,10 +322,10 @@ class MultiTargetClassifier(Protocol):
 
     Set the class attribute ``supports_unlabeled = True`` if ``fit`` accepts
     labels with NaN and one weight per label. Without this attribute, both
-    methods need a label for every target in every drawn row and the argument
+    methods need a label for every target in every drawn sample and the argument
     ``balance_sample_weights=False``. They raise :exc:`ValueError` otherwise.
-    This applies to ``sklearn.ensemble.RandomForestClassifier``, which
-    a strict type checker accepts only after a ``typing.cast`` to this class.
+    This applies to ``sklearn.ensemble.RandomForestClassifier``, which a strict
+    type checker accepts only after a ``typing.cast`` to this class.
 
     ``isinstance`` does not work with this class and raises :exc:`TypeError`.
     """
@@ -333,7 +337,7 @@ class MultiTargetClassifier(Protocol):
         *,
         sample_weight: npt.NDArray[np.float64] | None = None,
     ) -> Self:
-        """Fit this classifier to labeled rows of features and return it.
+        """Fit this classifier to the features of labeled samples and return it.
 
         Args:
             X: Features of shape ``(n_samples, n_features)``.
@@ -388,7 +392,7 @@ class MultiTargetClassifier(Protocol):
 
 
 class MultiTargetSamplingFn[DatasetT, ExtractorT, ConfigT](Protocol):
-    """Function that draws training rows for several targets.
+    """Function that draws training samples for several targets.
 
     :meth:`~vassi.containers.multi_target.MultiTargetDataset.k_fold_predict` calls it
     once per :term:`fold <Fold>`, one train/test split of the cross-validation,
@@ -396,7 +400,7 @@ class MultiTargetSamplingFn[DatasetT, ExtractorT, ConfigT](Protocol):
     ``dataset`` is the training part of the fold.
     :meth:`~vassi.containers.multi_target.MultiTargetDataset.fit` calls it once with
     the whole dataset. The seed is an :class:`int` in ``[0, 2**32)``. Pass it to
-    the draw to get the same rows again in another run.
+    the draw to get the same samples again in another run.
 
     The function returns a tuple of features, labels and configurations, as
     :meth:`~vassi.containers.multi_target.MultiTargetDataset.sample_by_categories`
@@ -449,8 +453,8 @@ def per_category_weighting(
 ) -> WeightingFn[CategoryConfig]:
     """Create a weighting function that gives every category a fixed weight.
 
-    Each training row gets the weight of its category. Use this function if you
-    want to choose the ratio between the weights of the categories yourself.
+    Each training sample gets the weight of its category. Use this function if
+    you want to choose the ratio between the weights of the categories yourself.
     ``balance_sample_weights=True`` gives all categories the same total weight
     instead.
 
@@ -470,10 +474,10 @@ def per_category_weighting(
     Raises:
         ValueError: If a weight is negative, infinite or not a number.
         ValueError: If ``weights`` has a name that is not a category in the
-            configuration of the training rows. The returned function raises
+            configuration of the training samples. The returned function raises
             this error, because the configuration is not known before.
-        ValueError: If a category in the configuration of the training rows does
-            not have a weight. The returned function raises this error too.
+        ValueError: If a category in the configuration of the training samples
+            does not have a weight. The returned function raises this error too.
 
     Example:
         >>> import numpy as np

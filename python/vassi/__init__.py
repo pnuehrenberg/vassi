@@ -8,8 +8,9 @@ The sub-packages are for different steps of the work:
 - :mod:`~vassi.tabular_intervals` has the classes for tables of annotated
   intervals.
 - :mod:`~vassi.containers` combines both into datasets of individuals or of
-  dyads, which are ordered pairs of two animals. It draws training rows,
-  cross-validates classifiers and evaluates their predictions.
+  dyads, which are ordered pairs of two animals. It draws training
+  :term:`samples <Sample>`, cross-validates classifiers and evaluates their
+  predictions. A sample is one timestamp of one individual or dyad.
 - :mod:`~vassi.postural_features` computes the features from which a classifier
   learns, such as distances and velocities.
 - :mod:`~vassi.optimization` searches for good settings of the features, the

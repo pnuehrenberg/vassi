@@ -279,7 +279,7 @@ impl ShiftedScalar {
     }
 
     //  @pyi-doc:ShiftedScalar.divide_dt:python/vassi/postural_features/expressions/temporal/__init__.pyi
-    /// Divide each feature by the time between its samples.
+    /// Divide each feature by the time between the values that it reads.
     #[pyo3(signature = ())]
     fn divide_dt(slf: PyRef<'_, Self>) -> PyResult<Py<ShiftedScalar>> {
         // The entries keep their positions.

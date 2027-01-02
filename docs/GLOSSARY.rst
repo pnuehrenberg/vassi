@@ -83,23 +83,31 @@ of the reference link to their definition here.
        annotations count, and a :mod:`~vassi.containers.scoping.grouping_scope` the
        :term:`actors <Actor>` that stay together in a split.
 
+   Sample
+       One :term:`timestamp <Timestamp>` of one :term:`individual <Individual>` or one
+       :term:`dyad <Dyad>`, with its :term:`features <Feature>` and, if it is annotated,
+       its label. A feature matrix has one row per sample and one column per feature.
+       Classifiers learn from training samples, which a
+       :class:`~vassi.containers.sampling.Sampler` draws from a :term:`group <Group>` or
+       a :term:`dataset <Dataset>`.
+
    Sampling function
-       A function that draws the training rows of a classifier from a
+       A function that draws the training :term:`samples <Sample>` of a classifier from a
        :term:`dataset <Dataset>`. You write it and pass it to two methods.
        :meth:`~vassi.containers.dataset.AnnotatedDataset.k_fold_predict` calls it with
        the training side of each :term:`fold <Fold>`, and
        :meth:`~vassi.containers.dataset.AnnotatedDataset.fit` with the whole dataset.
        The function returns the features, the labels and the category configuration of
-       the drawn rows. :class:`~vassi.containers.protocols.SamplingFn` describes its
+       the drawn samples. :class:`~vassi.containers.protocols.SamplingFn` describes its
        interface, and :class:`~vassi.containers.protocols.MultiTargetSamplingFn` the one
        for several :term:`targets <Target>`.
 
    Sampling factory
        A function that takes the parameters of a trial and returns a
        :term:`sampling function <Sampling function>`. With it, a search can also
-       vary the settings of the sampling, such as the number of rows for each
-       category. The factory does not receive the seed of a fold, which is passed to
-       the sampling function directly.
+       vary the settings of the sampling, such as the number of
+       :term:`samples <Sample>` for each category. The factory does not receive the
+       seed of a fold, which is passed to the sampling function directly.
 
    Fold
        One division of the data into a training side and a test side in a
@@ -108,11 +116,11 @@ of the reference link to their definition here.
    Leakage
        Information about the labels of the test side in the training data, also called
        data leakage. It makes the test score too high. In a dataset of
-       :term:`dyads <Dyad>`, a training sample toward a test animal can leak the label
-       of the reverse dyad, if this dyad is in the test set and both dyads share the same
-       label at the same :term:`timestamp <Timestamp>`. The leak also requires
-       symmetric :term:`features <Feature>`, such as distances. Labels can also leak if
-       timestamps of the same animal are on both sides, or if a test animal is a
+       :term:`dyads <Dyad>`, a training :term:`sample <Sample>` toward a test animal can
+       leak the label of the reverse dyad, if this dyad is in the test set and both dyads
+       share the same label at the same :term:`timestamp <Timestamp>`. The leak also
+       requires symmetric :term:`features <Feature>`, such as distances. Labels can also
+       leak if timestamps of the same animal are on both sides, or if a test animal is a
        :term:`neighbor <Neighbor>` in a training sample.
 
    K-fold experiment
@@ -266,9 +274,10 @@ of the reference link to their definition here.
        as ``int``, and categorical ids as ``str`` labels.
 
    Stratified
-       A stratified draw reserves rows for each :term:`interval <Interval>` and splits
-       the rest in proportion to the rows left in each. The draws of a ``Sampler``
-       are stratified, for example those of ``Sampler.subsample_indices``.
+       A stratified draw reserves :term:`samples <Sample>` for each
+       :term:`interval <Interval>` and splits the rest in proportion to the samples left
+       in each. The draws of a ``Sampler`` are stratified, for example those of
+       ``Sampler.subsample_indices``.
 
    Cardinality
        The number of :term:`features <Feature>` of an expression. For an expression
@@ -293,9 +302,9 @@ of the reference link to their definition here.
 
    Shift state
    Shifted expression
-       A shifted expression reads its source at an offset from the timestamp that is
-       computed, for example two timestamps earlier. The shift state of a temporal
-       expression is either shifted or unshifted. The two states have separate classes:
+       A shifted expression reads its source at an offset from the current timestamp,
+       for example two timestamps earlier. The shift state of a temporal expression is
+       either shifted or unshifted. The two states have separate classes:
        ``ShiftedPoint`` and ``Point``, ``ShiftedVector`` and ``Vector``,
        ``ShiftedScalar`` and ``Scalar``.
 

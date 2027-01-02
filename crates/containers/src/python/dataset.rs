@@ -681,7 +681,7 @@ impl PyDataset {
     }
 
     //  @pyi-doc:Dataset.sampler:python/vassi/containers/dataset/__init__.pyi
-    /// Create a sampler that draws rows from this dataset.
+    /// Create a sampler that draws samples from this dataset.
     #[pyo3(signature = (*, random_state=None))]
     fn sampler(
         self_: &Bound<'_, Self>,

@@ -2,12 +2,13 @@
 
 A classification has many settings that you cannot know in advance, for
 example the size of the time window for the features, the number of training
-rows for each behavior, the parameters of the classifier, and the smoothing of
-its predictions. This package tries many combinations and compares their scores.
-One combination is a trial, and all trials of a search are a study. Each trial
-is evaluated by cross-validation. The :term:`actors <Actor>`, the individuals whose
-behavior is labeled, are divided into ``k`` parts. Each part is predicted by a
-model that was trained on the others. The library
+:term:`samples <Sample>` for each behavior, the parameters of the classifier,
+and the smoothing of its predictions. A sample is one timestamp of one animal or
+of one pair of animals. This package tries many combinations and compares their
+scores. One combination is a trial, and all trials of a search are a study. Each
+trial is evaluated by cross-validation. The :term:`actors <Actor>`, the
+individuals whose behavior is labeled, are divided into ``k`` parts. Each part
+is predicted by a model that was trained on the others. The library
 `Optuna <https://optuna.org>`__ chooses the settings of each trial, the first
 ones at random and the later ones from the scores of the earlier trials. You can
 also pass settings that are tried first.
@@ -20,10 +21,10 @@ parts that depend on your data:
 - a function that builds the :term:`extractor <Extractor>` for a trial, the
   object that computes the features of a dataset
   (:class:`~vassi.optimization.ExtractorFactory`).
-- a :term:`sampling function <Sampling function>`, which draws the training rows
-  of a model. If it depends on the settings, write a function that builds it for
-  a trial (:class:`~vassi.optimization.SamplingFnFactory`). Otherwise, pass it to
-  :func:`~vassi.optimization.as_factory`.
+- a :term:`sampling function <Sampling function>`, which draws the training
+  samples of a model. If it depends on the settings, write a function that builds
+  it for a trial (:class:`~vassi.optimization.SamplingFnFactory`). Otherwise,
+  pass it to :func:`~vassi.optimization.as_factory`.
 
 :func:`~vassi.optimization.run_optuna_hyperparameter_search` takes these parts,
 the class of a classifier, a scoring function, and the number of trials and
@@ -38,8 +39,8 @@ Your subclass can use these classes for settings that occur in many projects:
 
 - :class:`~vassi.optimization.ParamsFeatureAggregator`: the sliding window for
   the features.
-- :class:`~vassi.optimization.ParamsCategorySampling`: the fraction of the rows
-  of a category that is drawn.
+- :class:`~vassi.optimization.ParamsCategorySampling`: the fraction of the
+  samples of a category that is drawn.
 - :class:`~vassi.optimization.ParamsWeighting`: the strength of the weights that
   balance frequent and rare categories in the training.
 - :class:`~vassi.optimization.ParamsCategoryOutput`: the postprocessing of the
@@ -136,7 +137,7 @@ modules:
   :class:`~vassi.optimization.RunResult`, and the interfaces and helpers for the
   extractor and the sampling function.
 - ``vassi.optimization.helpers``: functions for the postprocessing and for the
-  number of rows per category.
+  number of samples per category.
 - ``vassi.optimization.scoring``: the scoring functions,
   :func:`~vassi.optimization.make_scorer` and ``ScoringFn``.
 - ``vassi.optimization.metrics``: the collectors of metrics and functions that

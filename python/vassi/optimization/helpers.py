@@ -1,10 +1,11 @@
 """Functions for the sampling and the postprocessing of a trial.
 
-The number of training rows per category can be part of a search.
+A training :term:`sample <Sample>` is one timestamp of one individual or dyad.
+The number of training samples per category can be part of a search.
 :func:`~vassi.optimization.category_sampling_fractions` lets the search choose
-a fraction of the rows of each category.
+a fraction of the samples of each category.
 :func:`~vassi.optimization.category_sampling_counts` converts these fractions
-to numbers of rows and can limit them, for datasets in which some categories
+to numbers of samples and can limit them, for datasets in which some categories
 are much more frequent than others.
 
 The postprocessing converts the probabilities of the classifier into
@@ -61,11 +62,11 @@ def category_sampling_fractions(
 
     You can pass the result to
     :meth:`~vassi.containers.sampling.Sampler.sample_by_categories`, which
-    reads a :class:`float` as a fraction of the available rows of the category.
-    If some categories are much more frequent than others, set
+    reads a :class:`float` as a fraction of the available samples of the
+    category. If some categories are much more frequent than others, set
     ``PARAM_DEFAULTS.sampling.max_count`` and convert the result with
     :func:`~vassi.optimization.category_sampling_counts` first. This limits the
-    number of rows per category.
+    number of samples per category.
 
     Args:
         space: The parameter space of the trial. Each category gets a subspace
@@ -75,11 +76,11 @@ def category_sampling_fractions(
             ``None``, which uses the default bound for every category. A
             category that is missing from the mapping also gets the default
             bound. Set a bound if ``PARAM_DEFAULTS.sampling.max_count`` or
-            another limit applies to the number of rows. All fractions above
-            ``max_count / available`` give the same number of rows, and the
+            another limit applies to the number of samples. All fractions above
+            ``max_count / available`` give the same number of samples, and the
             search would not find a difference between them.
-            ``{category: max_count / available[category] for category in
-            categories}`` is the usual choice.
+            ``{category: max_count / available[category] for category in categories}``
+            is the usual choice.
 
     Returns:
         The sampling fraction of each category by name.
@@ -108,31 +109,31 @@ def category_sampling_counts(
     fractions: Mapping[str, float],
     available: Mapping[str, int],
 ) -> dict[str, int]:
-    """Convert sampling fractions to numbers of rows, with an optional limit.
+    """Convert sampling fractions to numbers of samples, with an optional limit.
 
-    Each fraction is multiplied by the number of available rows of its category
-    and rounded down. The result is at most ``sampling.max_count`` in
+    Each fraction is multiplied by the number of available samples of its
+    category and rounded down. The result is at most ``sampling.max_count`` in
     :data:`~vassi.optimization.PARAM_DEFAULTS`. If ``max_count`` is ``None``,
-    the number is not limited. A category with few rows can get 0, which
+    the number is not limited. A category with few samples can get 0, which
     :meth:`~vassi.containers.sampling.Sampler.sample_by_categories` rejects
     with an error.
 
     Use this function with a ``max_count`` if some categories are much more
     frequent than others. Without a limit, even a small fraction of a large
-    background category can have far more rows than all other categories
+    background category can have far more samples than all other categories
     together. Pass the result to
     :meth:`~vassi.containers.sampling.Sampler.sample_by_categories`, which
-    reads an :class:`int` as a number of rows.
+    reads an :class:`int` as a number of samples.
 
     Args:
         fractions: Sampling fraction of each category, as returned by
             :func:`~vassi.optimization.category_sampling_fractions`.
-        available: Number of available rows of each category, as returned by
+        available: Number of available samples of each category, as returned by
             :meth:`~vassi.containers.dataset.AnnotatedDataset.num_samples_by_category`.
             It has to contain every category in ``fractions``.
 
     Returns:
-        The number of rows of each category by name.
+        The number of samples of each category by name.
 
     Raises:
         KeyError: If a category in ``fractions`` is missing from

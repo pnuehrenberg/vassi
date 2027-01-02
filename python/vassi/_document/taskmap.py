@@ -39,7 +39,7 @@ TASK_MAP: list[tuple[str, str]] = [
     ),
     (
         (
-            "Draw training rows / dyad negative sampling "
+            "Draw training samples / dyad negative sampling "
             "(feature matrix, class balance, indices, negatives by neighbor rank)"
         ),
         "vassi.containers.sampling, vassi.containers.scoping",
@@ -93,7 +93,7 @@ TASK_MAP: list[tuple[str, str]] = [
     (
         (
             "Train and cross-validate a classifier for several targets "
-            "(same folds and rows, missing labels, shared trees or one model "
+            "(same folds and samples, missing labels, shared trees or one model "
             "per target, new recordings without labels)"
         ),
         "vassi.containers.multi_target, vassi.containers.protocols, "

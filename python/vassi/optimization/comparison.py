@@ -395,7 +395,7 @@ def choose_postprocessing(
     choice is probably better than the first option for these animals.
 
     One cross-validation shows only one division into folds and one draw of
-    training rows. Pass the predictions of several seeds to see how much the
+    training samples. Pass the predictions of several seeds to see how much the
     scores change with them.
 
     Args:
@@ -756,16 +756,15 @@ def compare_settings(
             that computes the features, for the parameters of a setting.
         classifier_cls: Class of the classifier. Each cross-validation creates one
             instance with the ``params_classifier`` of the setting.
-        seeds: The seeds of the cross-validations, for example
-            ``range(100, 110)``. A seed decides the folds, the training rows and the
-            random numbers of the classifiers. More seeds make the confidence
-            interval narrower. Do not use the ``random_state`` of a search with
-            ``same_folds``, because the settings were chosen for their scores on
-            these folds.
+        seeds: The seeds of the cross-validations, for example ``range(100, 110)``.
+            A seed decides the folds, the training samples and the random numbers of
+            the classifiers. More seeds make the confidence interval narrower. Do
+            not use the ``random_state`` of a search with ``same_folds``, because
+            the settings were chosen for their scores on these folds.
         k: Number of folds, as in the search.
         sampling_function_factory: Returns the
             :term:`sampling function <Sampling function>`, which draws the
-            training rows of each fold, for the parameters of a setting.
+            training samples of each fold, for the parameters of a setting.
         scoring_function: Computes the value of the rows with the target
             ``score``, which also decides between the options. With several options,
             it cannot use the probabilities, because they are 0 or 1 in the held-out

@@ -11,7 +11,8 @@ known.
 
 Start with :class:`~vassi.optimization.OneClassifierPerTarget`. It accepts any
 number of categories and every classifier for a single target that has a
-``random_state`` parameter and can be fitted with a weight for each sample. Use
+``random_state`` parameter and can be fitted with a weight for each
+:term:`sample <Sample>`, one timestamp of an individual or a dyad. Use
 :class:`~vassi.optimization.SharedTreesClassifier` for many yes-or-no targets
 that depend on the same features.
 """
@@ -70,7 +71,7 @@ def _check_shapes(
 def _check_target(
     target: int, labels: npt.NDArray[np.float64], weights: npt.NDArray[np.float64]
 ) -> int:
-    """Check the labeled rows of one target and return its number of categories."""
+    """Check the labeled samples of one target and return its number of categories."""
     whole = np.isfinite(labels) & (labels >= 0) & (labels == np.floor(labels))
     if not whole.all():
         msg = (
@@ -216,7 +217,7 @@ class _MultiTargetEstimator:
 class OneClassifierPerTarget(_MultiTargetEstimator):
     """Classifier for several targets, with one copy of a classifier for each.
 
-    Each copy is fitted to the labeled rows of its :term:`target <Target>`, a
+    Each copy is fitted to the labeled samples of its :term:`target <Target>`, a
     set of categories that exclude each other. The copies are fitted one after
     another, and each uses the ``n_jobs`` of the given classifier.
 
@@ -281,7 +282,7 @@ class OneClassifierPerTarget(_MultiTargetEstimator):
     ) -> Self:
         """Fit one copy of the classifier to each target.
 
-        A copy is fitted to the rows in which its target has a label with a
+        A copy is fitted to the samples in which its target has a label with a
         positive weight. A label with weight 0 is checked like the others, but
         does not influence the fit.
 
@@ -304,8 +305,8 @@ class OneClassifierPerTarget(_MultiTargetEstimator):
                 number from 0, or the weight of a label is negative or not
                 finite.
             ValueError: If one of the categories of a target does not have a
-                labeled row with a positive weight. The categories are the codes
-                from 0 to the highest label, and at least 0 and 1.
+                labeled sample with a positive weight. The categories are the
+                codes from 0 to the highest label, and at least 0 and 1.
             ValueError: If the given classifier does not have a ``random_state``
                 parameter.
             RuntimeError: If scikit-learn is not installed.
@@ -350,7 +351,7 @@ class OneClassifierPerTarget(_MultiTargetEstimator):
     def predict_proba(
         self, X: npt.NDArray[np.float64]
     ) -> list[npt.NDArray[np.float64]]:
-        """Return the category probabilities of every target for each row of ``X``.
+        """Return the category probabilities of every target for each sample in ``X``.
 
         Args:
             X: A :class:`np.float64 <numpy.float64>` array of shape
@@ -426,10 +427,10 @@ class SharedTreesClassifier(_MultiTargetEstimator):
 
     Warning:
         The absolute size of the weights matters as well as their ratio. If the
-        weights of a target add up to only a few units, every row gets the same
-        probability for this target, often 0.5, even if the model learns the
-        other targets well. Scale the weights of each target to an average of
-        about 1 over its labeled rows.
+        weights of a target add up to only a few units, every sample gets the
+        same probability for this target, often 0.5, even if the model learns
+        the other targets well. Scale the weights of each target to an average
+        of about 1 over its labeled samples.
     """
 
     _booster: xgboost.Booster  # pyright: ignore[reportUninitializedInstanceVariable]
@@ -452,13 +453,13 @@ class SharedTreesClassifier(_MultiTargetEstimator):
             max_depth: Largest depth of a tree.
             learning_rate: Factor by which the leaf values of each new tree are
                 multiplied.
-            subsample: Fraction of the rows that is drawn for each tree.
+            subsample: Fraction of the samples that is drawn for each tree.
             colsample_bytree: Fraction of the features that is drawn for each
                 tree.
             n_jobs: Number of threads. Defaults to ``None``, which uses all
                 available ones. If other processes keep the processor busy, this
                 is many times slower than one or two threads.
-            random_state: Seed for drawing rows and features. Defaults to
+            random_state: Seed for drawing samples and features. Defaults to
                 ``None``, which uses the fixed default seed of XGBoost.
         """
         self.n_estimators: int = n_estimators
@@ -478,9 +479,9 @@ class SharedTreesClassifier(_MultiTargetEstimator):
     ) -> Self:
         """Fit the shared trees to all targets.
 
-        A row is used if at least one of its targets has a label with a positive
-        weight. A label with weight 0 is checked like the others, but does not
-        influence the fit.
+        A sample is used if at least one of its targets has a label with a
+        positive weight. A label with weight 0 is checked like the others, but
+        does not influence the fit.
 
         Args:
             X: A :class:`np.float64 <numpy.float64>` array of shape
@@ -501,7 +502,7 @@ class SharedTreesClassifier(_MultiTargetEstimator):
                 number from 0, or the weight of a label is negative or not
                 finite.
             ValueError: If one of the categories of a target does not have a
-                labeled row with a positive weight.
+                labeled sample with a positive weight.
             ValueError: If a target has more than two categories.
             RuntimeError: If xgboost is not installed or is older than 3.2.
 
@@ -569,7 +570,7 @@ class SharedTreesClassifier(_MultiTargetEstimator):
     def predict_proba(
         self, X: npt.NDArray[np.float64]
     ) -> list[npt.NDArray[np.float64]]:
-        """Return the probabilities of no and yes of every target for each row of ``X``.
+        """Return the probabilities of no and yes of every target for each sample.
 
         Args:
             X: A :class:`np.float64 <numpy.float64>` array of shape

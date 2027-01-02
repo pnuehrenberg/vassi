@@ -362,7 +362,7 @@ class Expression:
                 would divide by a time of zero, or if it follows a reduction of
                 features with different times.
             ValueError: If the expression is a chain of more than 2,500 operations,
-                as ``x = x.concatenate(y)`` in a loop makes it. Collect the
+                for example from ``x = x.concatenate(y)`` in a loop. Collect the
                 features in a list and pass it to
                 :func:`~vassi.postural_features.concatenate`.
 
@@ -480,11 +480,11 @@ class ShiftedExpression(Expression, Generic[_T]):
     def finalize_shift(self, fill: Literal["edge"] | float) -> _T:
         """Fill the values that a shift reads outside the series.
 
-        A :term:`feature <Feature>`, a named value at every timestamp, is
-        filled where one of its samples is outside the series. A sample is a
-        value that is read at one timestamp. A feature with the offset ``-1``
-        does not have a sample at the first timestamp. A feature that combines
-        the offsets ``-1`` and ``2`` lacks one at the first and at the last two
+        A :term:`feature <Feature>`, a named value at every timestamp, reads
+        one or several timestamps. It is filled where one of them is outside the
+        series. A feature with the offset ``-1`` reads the previous timestamp,
+        which does not exist for the first one. A feature that combines the
+        offsets ``-1`` and ``2`` is filled at the first and at the last two
         timestamps.
 
         Call this after
@@ -493,7 +493,8 @@ class ShiftedExpression(Expression, Generic[_T]):
         the expression with an unshifted or static one, and before you pass it
         to a method of an unshifted one. Both raise :exc:`TypeError` for a
         shifted expression. A shifted expression also compiles without this
-        call. Its values are then ``NaN`` where a sample is outside the series.
+        call. Its features are then ``NaN`` at the timestamps that this call
+        fills.
 
         The order of this call and a reduction such as ``mean()`` changes the
         result. If you reduce first, the result of the reduction is filled as

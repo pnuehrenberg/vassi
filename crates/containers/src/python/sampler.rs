@@ -416,7 +416,7 @@ fn resolve_rng(random_state: Option<&Bound<'_, PyAny>>) -> PyResult<Option<StdRn
 }
 
 //  @pyi-doc:Sampler:python/vassi/containers/sampling/__init__.pyi
-/// Random draws of rows from a group or a dataset, stratified by interval.
+/// Random draws of samples from a group or a dataset, stratified by interval.
 #[pyclass(name = "Sampler", module = "vassi.containers.sampling")]
 pub struct PySampler {
     container: SamplerContainer,
@@ -476,21 +476,21 @@ impl PySampler {
     }
 
     //  @pyi-doc:Sampler.excluded:python/vassi/containers/sampling/__init__.pyi
-    /// Indices of the rows that later draws leave out, in ascending order.
+    /// Indices of the samples that later draws leave out, in ascending order.
     #[getter]
     fn excluded<'py>(&self, py: Python<'py>) -> Bound<'py, numpy::PyArray1<usize>> {
         numpy::PyArray1::from_slice(py, &self.excluded)
     }
 
     //  @pyi-doc:Sampler.pinned:python/vassi/containers/sampling/__init__.pyi
-    /// Indices of the rows that the next draw has to return, in ascending order.
+    /// Indices of samples that the next draw has to return, in ascending order.
     #[getter]
     fn pinned<'py>(&self, py: Python<'py>) -> Bound<'py, numpy::PyArray1<usize>> {
         numpy::PyArray1::from_slice(py, &self.pinned)
     }
 
     //  @pyi-doc:Sampler.reset:python/vassi/containers/sampling/__init__.pyi
-    /// Return a sampler without excluded and pinned rows.
+    /// Return a sampler without excluded and pinned samples.
     fn reset(&self) -> Self {
         Self::from_parts(
             self.container.clone(),
@@ -503,7 +503,7 @@ impl PySampler {
     }
 
     //  @pyi-doc:Sampler.with_pinned:python/vassi/containers/sampling/__init__.pyi
-    /// Return a sampler whose next draw includes the given rows.
+    /// Return a sampler whose next draw includes the given samples.
     fn with_pinned(&self, indices: &Bound<'_, PyAny>) -> PyResult<Self> {
         let idx = py_backed_ndarray::extract_indices(indices, "indices")?;
         let vec: Vec<usize> = idx.to_vec();
@@ -516,7 +516,7 @@ impl PySampler {
     }
 
     //  @pyi-doc:Sampler.with_excluded:python/vassi/containers/sampling/__init__.pyi
-    /// Return a sampler that leaves out the given rows in all later draws.
+    /// Return a sampler that leaves out the given samples in all later draws.
     fn with_excluded(&self, indices: &Bound<'_, PyAny>) -> PyResult<Self> {
         let idx = py_backed_ndarray::extract_indices(indices, "indices")?;
         let vec: Vec<usize> = idx.to_vec();
@@ -529,7 +529,7 @@ impl PySampler {
     }
 
     //  @pyi-doc:Sampler.subsample_indices:python/vassi/containers/sampling/__init__.pyi
-    /// Draw rows from all intervals and return their indices.
+    /// Draw samples from all intervals and return their indices.
     #[pyo3(signature = (size, *, min_per_stratum=1, random_state=None))]
     fn subsample_indices<'py>(
         &self,
@@ -553,7 +553,7 @@ impl PySampler {
     }
 
     //  @pyi-doc:Sampler.subsample_indices_from:python/vassi/containers/sampling/__init__.pyi
-    /// Draw from the given rows and return the indices of the drawn ones.
+    /// Draw from the given samples and return the indices of the drawn ones.
     #[pyo3(signature = (pool, size, *, min_per_stratum=1, random_state=None))]
     fn subsample_indices_from<'py>(
         &self,
@@ -583,7 +583,7 @@ impl PySampler {
     }
 
     //  @pyi-doc:Sampler.subsample_indices_by_categories:python/vassi/containers/sampling/__init__.pyi
-    /// Draw a number of rows for each category and return their indices.
+    /// Draw a number of samples for each category and return their indices.
     #[pyo3(signature = (category_sizes, *, background=None, min_per_stratum=1, random_state=None))]
     fn subsample_indices_by_categories<'py>(
         &self,
@@ -620,7 +620,7 @@ impl PySampler {
     }
 
     //  @pyi-doc:Sampler.sample:python/vassi/containers/sampling/__init__.pyi
-    /// Draw rows from all intervals and compute their features.
+    /// Draw samples from all intervals and compute their features.
     #[allow(clippy::type_complexity)]
     #[pyo3(signature = (size, extractor, *, min_per_stratum=1, random_state=None))]
     fn sample<'py>(
@@ -651,7 +651,7 @@ impl PySampler {
     }
 
     //  @pyi-doc:Sampler.sample_from:python/vassi/containers/sampling/__init__.pyi
-    /// Draw from the given rows and compute the features of the drawn ones.
+    /// Draw from the given samples and compute the features of the drawn ones.
     #[allow(clippy::type_complexity)]
     #[pyo3(signature = (pool, size, extractor, *, min_per_stratum=1, random_state=None))]
     fn sample_from<'py>(
@@ -685,7 +685,7 @@ impl PySampler {
     }
 
     //  @pyi-doc:Sampler.sample_by_categories:python/vassi/containers/sampling/__init__.pyi
-    /// Draw a number of rows for each category and return their features and labels.
+    /// Draw a number of samples per category and return their features and labels.
     #[allow(clippy::type_complexity)]
     #[pyo3(signature = (category_sizes, extractor, *, background=None, min_per_stratum=1, random_state=None))]
     fn sample_by_categories<'py>(
@@ -732,7 +732,7 @@ impl PySampler {
     }
 
     //  @pyi-doc:Sampler.where:python/vassi/containers/sampling/__init__.pyi
-    /// Return the rows of dyads that have a given behavior or neighbor rank.
+    /// Return the samples of dyads that have a given behavior or neighbor rank.
     #[pyo3(name = "where")]
     #[pyo3(signature = (*,
         category=None,

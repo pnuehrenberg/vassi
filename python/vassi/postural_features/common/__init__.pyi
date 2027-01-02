@@ -357,13 +357,13 @@ def velocity(
 
     The velocity is computed over each :term:`window <Window>` ``w``, an odd
     number of :term:`timestamps <Timestamp>` (time indices of the series)
-    centered on the one that is computed. It is the displacement between the
-    two samples at the ends of the window, :math:`(|w| - 1) / 2` timestamps
-    before and after the center, divided by the time between them,
-    :math:`|w| - 1` timesteps.
+    centered on the current one. It is the displacement between the two
+    positions at the ends of the window, :math:`(|w| - 1) / 2` timestamps before
+    and after the center, divided by the time between them, :math:`|w| - 1`
+    timesteps.
 
     The sign of ``w`` sets the direction of the displacement. A negative ``w``
-    gives the displacement from the earlier sample to the later one, and the
+    gives the displacement from the earlier position to the later one, and the
     velocity points in the direction of the movement. A positive ``w`` gives
     the negation. The name of the :term:`feature <Feature>`, a named vector
     value, shows the time span with this sign: ``"velocity(pose.0.dt(2))"`` for
@@ -373,7 +373,7 @@ def velocity(
         point: Points that change over time.
         windows: Sizes of the centered windows, in timestamps. Each must be
             odd, with a magnitude of at least ``3`` (:math:`|w| \\geq 3`). The
-            magnitude sets the time between the two samples. The sign sets
+            magnitude sets the time between the two positions. The sign sets
             their order, and ``-15`` and ``15`` give results of opposite sign.
         fill: Value for the timestamps near the start and the end of the series
             where the window does not fit. ``"edge"`` copies the value of the
@@ -429,9 +429,9 @@ def speed(
     The speed is the length of the :func:`~vassi.postural_features.common.velocity`
     vector. It is computed over each :term:`window <Window>` ``w``, an odd
     number of :term:`timestamps <Timestamp>` (time indices of the series)
-    centered on the one that is computed. It is the straight-line distance
-    between the two samples at the ends of the window, :math:`(|w| - 1) / 2`
-    timestamps before and after the center, divided by the time between them,
+    centered on the current one. It is the straight-line distance between the
+    two positions at the ends of the window, :math:`(|w| - 1) / 2` timestamps
+    before and after the center, divided by the time between them,
     :math:`|w| - 1` timesteps.
 
     The speed is the same for ``w`` and ``-w``. The sign appears only in the
@@ -443,8 +443,8 @@ def speed(
         point: Points that change over time.
         windows: Sizes of the centered windows, in timestamps. Each must be
             odd, with a magnitude of at least ``3`` (:math:`|w| \\geq 3`). The
-            magnitude sets the time between the two samples. The sign changes
-            only the name of the feature.
+            magnitude sets the time between the two positions. The sign
+            changes only the name of the feature.
         fill: Value for the timestamps near the start and the end of the series
             where the window does not fit. ``"edge"`` copies the value of the
             nearest timestamp with a complete window, or gives ``NaN`` if no
@@ -845,22 +845,22 @@ def angular_change(
 
     The angle is computed over each :term:`window <Window>` ``w``, an odd
     number of :term:`timestamps <Timestamp>` (time indices of the series)
-    centered on the one that is computed. It is the turn between the two
-    samples at the ends of the window, :math:`(|w| - 1) / 2` timestamps before
-    and after the center. A negative ``w`` measures from the earlier sample to
-    the later one, and a counter-clockwise turn is positive, with the y axis
-    pointing up as in :func:`~vassi.postural_features.common.angle`. A positive ``w``
-    gives the negation.
+    centered on the current one. It is the turn between the two directions at
+    the ends of the window, :math:`(|w| - 1) / 2` timestamps before and after
+    the center. A negative ``w`` measures from the earlier direction to the
+    later one, and a counter-clockwise turn is positive, with the y axis
+    pointing up as in :func:`~vassi.postural_features.common.angle`. A positive
+    ``w`` gives the negation.
 
     The angle lies in :math:`[-\\pi, \\pi]`. A turn of more than half a circle
     within one window is measured the short way round. The angle is not divided
-    by the time between the samples. Use
+    by the time between the two directions. Use
     :func:`~vassi.postural_features.common.angular_velocity` for the rate per
-    timestamp, or :func:`~vassi.postural_features.common.angular_speed` for this rate
-    without a sign.
+    timestamp, or :func:`~vassi.postural_features.common.angular_speed` for this
+    rate without a sign.
 
-    The result is ``0.0`` where the vector or segment has zero length in one of
-    the two samples. A unit vector from
+    The result is ``0.0`` where the vector or segment has zero length at one end
+    of the window. A unit vector from
     :meth:`~vassi.postural_features.common.Segment.direction` is ``NaN`` where its
     segment has zero length, and every angle computed from it is ``NaN`` too.
 
@@ -869,7 +869,7 @@ def angular_change(
             direction from its origin to its target is used.
         windows: Sizes of the centered windows, in timestamps. Each must be
             odd, with a magnitude of at least ``3`` (:math:`|w| \\geq 3`). The
-            magnitude sets the time between the two samples. The sign sets
+            magnitude sets the time between the two directions. The sign sets
             their order, and ``-15`` and ``15`` give results of opposite sign.
         fill: Value for the timestamps near the start and the end of the series
             where the window does not fit. ``"edge"`` copies the value of the
@@ -923,17 +923,17 @@ def angular_velocity(
     The result is the :func:`~vassi.postural_features.common.angular_change` over
     each :term:`window <Window>` ``w``, an odd number of
     :term:`timestamps <Timestamp>` (time indices of the series) centered on the
-    one that is computed. This angle is divided by the time between the two
-    samples at the ends of the window, :math:`|w| - 1` timesteps. With a
-    negative ``w``, a counter-clockwise turn is positive, with the y axis
-    pointing up as in :func:`~vassi.postural_features.common.angle`. A positive ``w``
-    gives the negation. A turn of more than half a circle within one window is
-    measured the short way round. Use
+    current one. This angle is divided by the time between the two directions at
+    the ends of the window, :math:`|w| - 1` timesteps. With a negative ``w``, a
+    counter-clockwise turn is positive, with the y axis pointing up as in
+    :func:`~vassi.postural_features.common.angle`. A positive ``w`` gives the
+    negation. A turn of more than half a circle within one window is measured
+    the short way round. Use
     :func:`~vassi.postural_features.common.angular_speed` for the rate without a
     sign.
 
-    The result is ``0.0`` where the vector or segment has zero length in one of
-    the two samples. A unit vector from
+    The result is ``0.0`` where the vector or segment has zero length at one end
+    of the window. A unit vector from
     :meth:`~vassi.postural_features.common.Segment.direction` is ``NaN`` where its
     segment has zero length, and every angle computed from it is ``NaN`` too.
 
@@ -942,7 +942,7 @@ def angular_velocity(
             direction from its origin to its target is used.
         windows: Sizes of the centered windows, in timestamps. Each must be
             odd, with a magnitude of at least ``3`` (:math:`|w| \\geq 3`). The
-            magnitude sets the time between the two samples. The sign sets
+            magnitude sets the time between the two directions. The sign sets
             their order, and ``-15`` and ``15`` give results of opposite sign.
         fill: Value for the timestamps near the start and the end of the series
             where the window does not fit. ``"edge"`` copies the value of the
@@ -998,18 +998,18 @@ def angular_speed(
     :func:`~vassi.postural_features.common.angular_velocity`. It is computed over
     each :term:`window <Window>` ``w``, an odd number of
     :term:`timestamps <Timestamp>` (time indices of the series) centered on the
-    one that is computed. The angle between the two samples at the ends of the
-    window, :math:`(|w| - 1) / 2` timestamps before and after the center, is
-    divided by the time between them, :math:`|w| - 1` timesteps. A turn of more
-    than half a circle within one window is measured the short way round.
+    current one. The angle between the two directions at the ends of the window,
+    :math:`(|w| - 1) / 2` timestamps before and after the center, is divided by
+    the time between them, :math:`|w| - 1` timesteps. A turn of more than half a
+    circle within one window is measured the short way round.
 
     The angular speed is the same for ``w`` and ``-w``. The sign appears only
     in the name of the :term:`feature <Feature>`, a named scalar value:
     ``"angular_speed(<pose.0.dt(2), pose.1.dt(2)>)"`` for ``w = -3`` and
     ``"angular_speed(<pose.0.dt(-2), pose.1.dt(-2)>)"`` for ``w = 3``.
 
-    The result is ``0.0`` where the vector or segment has zero length in one of
-    the two samples. A unit vector from
+    The result is ``0.0`` where the vector or segment has zero length at one end
+    of the window. A unit vector from
     :meth:`~vassi.postural_features.common.Segment.direction` is ``NaN`` where its
     segment has zero length, and every angle computed from it is ``NaN`` too.
 
@@ -1018,8 +1018,8 @@ def angular_speed(
             direction from its origin to its target is used.
         windows: Sizes of the centered windows, in timestamps. Each must be
             odd, with a magnitude of at least ``3`` (:math:`|w| \\geq 3`). The
-            magnitude sets the time between the two samples. The sign changes
-            only the name of the feature.
+            magnitude sets the time between the two directions. The sign
+            changes only the name of the feature.
         fill: Value for the timestamps near the start and the end of the series
             where the window does not fit. ``"edge"`` copies the value of the
             nearest timestamp with a complete window, or gives ``NaN`` if no
@@ -1096,8 +1096,7 @@ def projected_velocity(
     (sideways). The :func:`~vassi.postural_features.common.velocity` is computed
     first, over each :term:`window <Window>` ``w``, an odd number of
     :term:`timestamps <Timestamp>` (time indices of the series) centered on the
-    one that is computed. It is then projected onto the direction at this
-    timestamp.
+    current one. It is then projected onto the direction at this timestamp.
 
     With a negative ``w``, ``x`` is positive for a movement along the
     direction, and ``y`` is positive for a movement to its left
@@ -1121,7 +1120,7 @@ def projected_velocity(
             the direction from its origin to its target is used.
         windows: Sizes of the centered windows, in timestamps. Each must be
             odd, with a magnitude of at least ``3`` (:math:`|w| \\geq 3`). The
-            magnitude sets the time between the two samples. The sign sets
+            magnitude sets the time between the two positions. The sign sets
             their order, and ``-15`` and ``15`` give results of opposite sign.
         fill: Velocity for the timestamps near the start and the end of the
             series where the window does not fit. ``"edge"`` copies the
@@ -1311,8 +1310,8 @@ def gradient(
     - ``"angle"`` takes a temporal
       :class:`~vassi.postural_features.expressions.temporal.Vector` or
       :class:`~vassi.postural_features.common.Segment` and returns a
-      :class:`~vassi.postural_features.expressions.temporal.Scalar`, the signed angle
-      between the two samples in :math:`[-\\pi, \\pi]`. For a segment, the
+      :class:`~vassi.postural_features.expressions.temporal.Scalar`, the signed
+      angle in :math:`[-\\pi, \\pi]` between the two values. For a segment, the
       direction from its origin to its target is used.
     - ``"diff"`` takes a temporal
       :class:`~vassi.postural_features.expressions.temporal.Scalar` or
@@ -1326,23 +1325,25 @@ def gradient(
 
     The gradient is computed over each :term:`window <Window>` ``w``, an odd
     number of :term:`timestamps <Timestamp>` (time indices of the series)
-    centered on the one that is computed. It compares the two samples at the
-    ends of the window, :math:`(|w| - 1) / 2` timestamps before and after the
-    center. A negative ``w`` subtracts the earlier sample from the later one,
-    and a quantity that grows over time has a positive gradient. A positive
-    ``w`` gives the negation.
+    centered on the current one. It compares the two values at the ends of the
+    window, :math:`(|w| - 1) / 2` timestamps before and after the center. A
+    negative ``w`` subtracts the earlier value from the later one, and a
+    quantity that grows over time has a positive gradient. A positive ``w``
+    gives the negation.
 
     The name of a :term:`feature <Feature>`, the label of an output column,
     shows the order of the subtraction. With ``mode="derivative"``, it contains
     one time span with a sign, ``dt(2)`` for ``w = -3`` and ``dt(-2)`` for
     ``w = 3``. Each order adds one, as in ``dt(2).dt(2)`` for ``order=2``. With
-    ``mode="change"``, the name lists both samples, ``t(+1)`` and ``t(-1)``.
-    The subtracted one comes first for ``"displacement"`` and ``"angle"`` and
-    last for ``"diff"`` and ``"wrapped_diff"``. If a feature is computed from
-    several points, the name lists all samples in both modes for ``"diff"``,
-    for ``"wrapped_diff"`` and for every ``order`` above ``1``. After a
-    reduction such as ``sum()``, the name does not show the time and is the
-    same for every window.
+    ``mode="change"``, the name lists the offsets of both values, ``t(+1)`` and
+    ``t(-1)``. The offset of the subtracted value comes first for
+    ``"displacement"`` and ``"angle"`` and last for ``"diff"`` and
+    ``"wrapped_diff"``. If a feature is computed from several points, the name
+    lists all offsets in both modes for ``"diff"``, for ``"wrapped_diff"`` and
+    for every ``order`` above ``1``. By default,
+    :meth:`~vassi.postural_features.expressions.Expression.names` shortens a list
+    of more than four entries (``max_args``). After a reduction such as
+    ``sum()``, the name does not show the time and is the same for every window.
 
     Args:
         expression: Temporal expression or segment of a type that fits
@@ -1351,8 +1352,8 @@ def gradient(
             ``"wrapped_diff"``.
         windows: Sizes of the centered windows, in timestamps. Each must be
             odd, with a magnitude of at least ``3`` (:math:`|w| \\geq 3`). The
-            magnitude sets the time between the two samples. The sign sets
-            their order, and ``-15`` and ``15`` give results of opposite sign.
+            magnitude sets the time between the two values. The sign sets their
+            order, and ``-15`` and ``15`` give results of opposite sign.
         fill: Value for the timestamps near the start and the end of the series
             where the window does not fit. ``"edge"`` copies the value of the
             nearest timestamp with a complete window, or gives ``NaN`` if no
@@ -1360,8 +1361,8 @@ def gradient(
             timestamps, for a vector to both components. With an ``order``
             above ``1``, the next gradient is computed from the filled values.
         mode: ``"derivative"``, the default, divides the change by the time
-            between the two samples, :math:`|w| - 1` timesteps, and gives a
-            rate per timestamp. ``"change"`` gives the change itself.
+            between the two values, :math:`|w| - 1` timesteps, and gives a rate
+            per timestamp. ``"change"`` gives the change itself.
         order: How often the gradient is computed, at least ``1``. ``2`` gives
             the gradient of the first gradient, for example an acceleration,
             with the same ``windows``, ``mode`` and ``fill``. ``metric``

@@ -474,12 +474,12 @@ class Dataset:
 
         Returns:
             A list with one dict per interval, in the order of the elements and
-            then of the timestamps. ``"global_start"`` is the row of its first
-            timestamp, counted from 0 over all elements. ``"len"`` is its number
-            of timestamps. ``"category_code"`` is the position of its category
-            in the configuration of the annotations, or ``None`` for timestamps
-            without a label. All timestamps of a dataset without annotations
-            have ``None``.
+            then of the timestamps. ``"global_start"`` is the position of its
+            first timestamp, counted from 0 over all elements. ``"len"`` is its
+            number of timestamps. ``"category_code"`` is the position of its
+            category in the configuration of the annotations, or ``None`` for
+            timestamps without a label. All timestamps of a dataset without
+            annotations have ``None``.
 
         Example:
             >>> from vassi.doc_fixtures.containers import dataset_two_cages
@@ -598,13 +598,14 @@ class Dataset:
     def sampler(
         self, *, random_state: int | np.random.Generator | None = None
     ) -> Sampler:
-        """Create a sampler that draws rows from this dataset.
+        """Create a sampler that draws samples from this dataset.
 
         ``dataset.sampler(random_state=0)`` is the same as
         ``Sampler(dataset, random_state=0)``. The methods of a
-        :class:`~vassi.containers.sampling.Sampler` do not change it but return a new
-        one. The sampler that a draw returns leaves out the drawn rows. Use it
-        for the next draw to get other rows. Rows that you pin with
+        :class:`~vassi.containers.sampling.Sampler` do not change it but return
+        a new one. The sampler that a draw returns leaves out the drawn
+        :term:`samples <Sample>`, single timestamps of individuals or dyads. Use
+        it for the next draw to get other samples. Samples that you pin with
         :meth:`Sampler.with_pinned <vassi.containers.sampling.Sampler.with_pinned>`
         are part of the next draw.
 
@@ -613,11 +614,11 @@ class Dataset:
                 :class:`numpy.random.Generator`, from which one number is drawn
                 as the seed. Defaults to ``None``. The operating system then
                 supplies the seed, and a second run of the same code draws other
-                rows.
+                samples.
 
         Returns:
             A new :class:`~vassi.containers.sampling.Sampler` without excluded and
-            pinned rows.
+            pinned samples.
 
         Example:
             >>> from vassi.doc_fixtures.containers import dataset_two_cages
@@ -765,7 +766,7 @@ class Dataset:
 
         Warning:
             Whole numbers in another unit, such as seconds, are read as
-            timestamps and label the wrong rows without an error. If all
+            timestamps and label the wrong ones without an error. If all
             intervals lie outside the timestamps of their elements, or belong to
             elements that are not in this dataset, the method does not raise an
             error either. Every timestamp is then background, or unlabeled with
@@ -1575,11 +1576,12 @@ class AnnotatedDataset(Dataset):
 
         This is a ``k``-fold cross-validation in one call. The actors are
         divided into ``k`` folds. For each :term:`fold <Fold>`, one train-test
-        partition of the actors, ``sampling_fn`` draws rows from the other
-        folds, a copy of ``model`` is fitted to them, and the copy predicts the
-        actors of the fold. Every element therefore gets its probabilities from
-        a model that was trained without the elements of its actor. All
-        probabilities in the result are such held-out predictions.
+        partition of the actors, ``sampling_fn`` draws
+        :term:`samples <Sample>`, single timestamps of individuals or dyads,
+        from the other folds. A copy of ``model`` is fitted to these samples and
+        predicts the actors of the fold. Every element therefore gets its
+        probabilities from a model that was trained without the elements of its
+        actor. All probabilities in the result are such held-out predictions.
         ``predict_proba`` is called once per element, with one row per
         timestamp. It is not called for an element without timestamps.
 
@@ -1603,7 +1605,7 @@ class AnnotatedDataset(Dataset):
         in every fold. The scores then count its timestamps as background,
         unless you name it in their argument ``ignore``.
 
-        The folds are those that
+        This method uses the folds that
         :meth:`~vassi.containers.dataset.AnnotatedDataset.k_fold` returns for the same
         ``k``, ``categories``, ``group_by`` and integer ``random_state``. To
         evaluate each fold, pass its ``test.actors`` to
@@ -1635,7 +1637,7 @@ class AnnotatedDataset(Dataset):
         ``sampling_fn``. This is needed for mutual behaviors. Directed ones,
         such as chasing, do not need it. The selection also removes the dyads
         toward individuals that are not actors in this dataset, and can remove
-        all rows of a rare category from a train part. The draw of this fold
+        all samples of a rare category from a train part. The draw of this fold
         then fails if it needs the category, possibly after classifiers of other
         folds were fitted.
 
@@ -1656,20 +1658,20 @@ class AnnotatedDataset(Dataset):
                 this dataset, for example a
                 :class:`~vassi.containers.sampling.KernelExtractor`.
             sampling_fn: :term:`Sampling function <Sampling function>`, a
-                callable that draws training rows from the train part of a fold.
-                It is called once per fold as
+                callable that draws training samples from the train part of a
+                fold. It is called once per fold as
                 ``sampling_fn(train, extractor, random_state=seed)`` and returns
                 a tuple ``(features, labels, category_config)``. ``features`` is
                 a 2-D array of element type :class:`np.float64 <numpy.float64>`.
                 ``labels`` is a 1-D array of element type
                 :class:`np.uint8 <numpy.uint8>` with the category code of each
-                row. A code is the position of a category in the returned
-                :class:`~vassi.containers.CategoryConfig`. Every draw needs at least
-                one row of every category in this configuration, and must not
-                contain unlabeled rows. The predictions have only the categories
-                of this configuration. If the function draws with ``seed``, an
-                :class:`int`, the same integer ``random_state`` gives the same
-                result again.
+                sample. A code is the position of a category in the returned
+                :class:`~vassi.containers.CategoryConfig`. Every draw needs at
+                least one sample of every category in this configuration, and
+                must not contain unlabeled samples. The predictions have only
+                the categories of this configuration. If the function draws with
+                ``seed``, an :class:`int`, the same integer ``random_state``
+                gives the same result again.
             categories: Names of the categories that the test part of every fold
                 must have. Defaults to ``None``, which requires every category
                 of :attr:`~vassi.containers.dataset.AnnotatedDataset.category_config`,
@@ -1680,7 +1682,7 @@ class AnnotatedDataset(Dataset):
                 always stays together. The order of the mapping does not matter.
                 Defaults to ``None``, which assigns each actor separately.
             balance_sample_weights: ``True``, the default, gives every category
-                the same total weight in the rows that were drawn for a fold.
+                the same total weight in the samples that were drawn for a fold.
                 ``False`` fits without weights. A callable is called once per
                 fold as
                 ``balance_sample_weights(labels, category_config=config)``, with
@@ -1712,7 +1714,7 @@ class AnnotatedDataset(Dataset):
                 dimensions or another element type. An error in a draw or a fit
                 gives the number of the fold, counted from 1, in its message or
                 in a note.
-            ValueError: If the numbers of drawn rows and drawn labels differ.
+            ValueError: If the drawn features and the drawn labels differ in length.
             ValueError: If the drawn labels lack a category of the drawn
                 configuration, or contain a code that is not in it.
             ValueError: If the configuration that ``sampling_fn`` returns
@@ -1777,8 +1779,9 @@ class AnnotatedDataset(Dataset):
     ) -> tuple[_ClassifierT, CategoryConfig]:
         """Train a model on the whole dataset, in the same way as in a fold.
 
-        ``sampling_fn`` draws rows from all elements, and a copy of ``model`` is
-        fitted to them. The rows are checked and weighted as in
+        ``sampling_fn`` draws :term:`samples <Sample>`, single timestamps of
+        individuals or dyads, from all elements, and a copy of ``model`` is
+        fitted to them. The samples are checked and weighted as in
         :meth:`~vassi.containers.dataset.AnnotatedDataset.k_fold_predict`.
 
         Use this method after the cross-validation, with the model, the
@@ -1799,15 +1802,15 @@ class AnnotatedDataset(Dataset):
                 :class:`~vassi.containers.sampling.KernelExtractor`. Pass the same one
                 to :meth:`~vassi.containers.dataset.Dataset.predict`.
             sampling_fn: :term:`Sampling function <Sampling function>`, a
-                callable that draws training rows, as in
-                :meth:`~vassi.containers.dataset.AnnotatedDataset.k_fold_predict`. It
-                is called once as
+                callable that draws training samples, as in
+                :meth:`~vassi.containers.dataset.AnnotatedDataset.k_fold_predict`.
+                It is called once as
                 ``sampling_fn(dataset, extractor, random_state=seed)``, with
-                this dataset. The drawn rows have to contain every category of
-                the configuration that it returns.
+                this dataset. The drawn samples have to contain every category
+                of the configuration that it returns.
             balance_sample_weights: ``True``, the default, gives every category
-                the same total weight in the drawn rows. ``False`` fits without
-                weights. A callable is called once as
+                the same total weight in the drawn samples. ``False`` fits
+                without weights. A callable is called once as
                 ``balance_sample_weights(labels, category_config=config)`` and
                 returns one weight per label.
             random_state: Seed or :class:`numpy.random.Generator`. The draw and
@@ -1827,7 +1830,7 @@ class AnnotatedDataset(Dataset):
             TypeError: If ``sampling_fn`` does not return a tuple of features,
                 labels and configuration, or if an array in it has another
                 number of dimensions or another element type.
-            ValueError: If the numbers of drawn rows and drawn labels differ.
+            ValueError: If the drawn features and the drawn labels differ in length.
             ValueError: If the drawn labels lack a category of the drawn
                 configuration, or contain a code that is not in it.
             KeyError: If ``extractor`` reads a column that the trajectories do
@@ -2015,7 +2018,7 @@ class PredictedDataset(Dataset):
         The configuration can differ from the one of the annotations,
         :attr:`~vassi.containers.dataset.AnnotatedDataset.category_config`. A
         configuration that a :class:`~vassi.containers.sampling.Sampler` returned
-        contains only the sampled categories.
+        contains only the categories named in the ``category_sizes`` of the draw.
         """
         ...
 
@@ -2126,8 +2129,8 @@ class PredictedDataset(Dataset):
 
         Args:
             window_size: Length of the window in timestamps, a positive odd
-                number. The window is centered on the timestamp that is
-                computed. With ``1``, the probabilities stay the same.
+                number. The window is centered on the current timestamp. With
+                ``1``, the probabilities stay the same.
             mode: Value that is computed from each window. Either ``"min"``,
                 ``"max"``, ``"mean"`` or ``"median"``, or a tuple
                 ``("quantile", q)`` with ``q`` in ``[0, 1]``.
@@ -2388,11 +2391,11 @@ class PredictedDataset(Dataset):
           ``max_probability``
         - ``y_proba``, the probabilities of this dataset, of shape
           ``(num_samples, n_categories)``
-        - ``sample_index``, the :class:`np.int64 <numpy.int64>` rows of
-          ``y_proba`` that the intervals cover, in the order of the rows of
-          ``table``
+        - ``sample_index``, the :class:`np.int64 <numpy.int64>` indices of the
+          samples that the intervals cover, in the order of the rows of
+          ``table``. ``y_proba[sample_index]`` gives their probabilities
         - ``sample_category``, the predicted category code of each of these
-          rows, as :class:`np.uint8 <numpy.uint8>`
+          samples, as :class:`np.uint8 <numpy.uint8>`
         - ``row_offsets``, a strictly increasing :class:`np.int64 <numpy.int64>`
           array of length ``len(table) + 1``, where
           ``sample_index[row_offsets[i]:row_offsets[i + 1]]`` belongs to row
@@ -2610,7 +2613,7 @@ class AnnotatedPredictedDataset(AnnotatedDataset):
         The configuration can differ from the one of the annotations,
         :attr:`~vassi.containers.dataset.AnnotatedDataset.category_config`. A
         configuration that a :class:`~vassi.containers.sampling.Sampler` returned
-        contains only the sampled categories.
+        contains only the categories named in the ``category_sizes`` of the draw.
         """
         ...
 

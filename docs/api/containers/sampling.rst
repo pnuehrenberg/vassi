@@ -1,5 +1,5 @@
 .. meta::
-   :description: Draw training rows from a group or a dataset and compute their features.
+   :description: Draw training samples from a group or a dataset and compute their features.
 
 containers.sampling
 ===================

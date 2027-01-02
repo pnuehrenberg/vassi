@@ -127,7 +127,7 @@ class Actor(Generic[_ArrayT_co]):
     ``additional_sources`` or ``static_sources`` in a
     :class:`~vassi.containers.sampling.KernelExtractor`. A single number for each
     animal, such as the body length, is an array of shape ``(1,)`` in
-    ``static_sources``. For each row, the :term:`extractor <Extractor>`, the
+    ``static_sources``. For each sample, the :term:`extractor <Extractor>`, the
     configured kernel with its sources, reads the array of the actor. In data of
     :term:`dyads <Dyad>`, ordered pairs of an actor and a recipient, all dyads
     of an actor read the same array.
@@ -202,9 +202,9 @@ class Recipient(Generic[_ArrayT_co]):
     Use it for data that belongs to the second individual of a
     :term:`dyad <Dyad>`, an ordered pair of an actor and a recipient. The scope
     maps recipient ids to arrays and is an entry of ``additional_sources`` or
-    ``static_sources`` in a :class:`~vassi.containers.sampling.KernelExtractor`. For
-    each row, the :term:`extractor <Extractor>`, the configured kernel with its
-    sources, reads the array of the recipient.
+    ``static_sources`` in a :class:`~vassi.containers.sampling.KernelExtractor`.
+    For each sample, the :term:`extractor <Extractor>`, the configured kernel
+    with its sources, reads the array of the recipient.
 
     This scope needs dyads. Applying the extractor to a dataset or group of
     individuals raises :exc:`ValueError`, unless the extractor is inside a
@@ -273,10 +273,10 @@ class Dyad(Generic[_ArrayT_co]):
     Use it for data that belongs to a :term:`dyad <Dyad>`, an ordered pair of an
     actor and a recipient, such as a precomputed distance. The scope maps pairs
     of ids to arrays and is an entry of ``additional_sources`` or
-    ``static_sources`` in a :class:`~vassi.containers.sampling.KernelExtractor`. For
-    each row, the :term:`extractor <Extractor>`, the configured kernel with its
-    sources, reads the array of the pair. ``(1, 2)`` and ``(2, 1)`` are two
-    dyads with an entry each.
+    ``static_sources`` in a :class:`~vassi.containers.sampling.KernelExtractor`.
+    For each sample, the :term:`extractor <Extractor>`, the configured kernel
+    with its sources, reads the array of the pair. ``(1, 2)`` and ``(2, 1)`` are
+    two dyads with an entry each.
 
     This scope needs dyads. Applying the extractor to a dataset or group of
     individuals raises :exc:`ValueError`, unless the extractor is inside a
@@ -340,9 +340,9 @@ class Group(Generic[_ArrayT_co]):
     Use it if the :term:`groups <Group>` of a dataset, each a set of individuals
     observed together, need different arrays. The scope maps group ids to arrays
     or scopes and is an entry of ``additional_sources`` or ``static_sources`` in
-    a :class:`~vassi.containers.sampling.KernelExtractor`. For each row, the
+    a :class:`~vassi.containers.sampling.KernelExtractor`. For each sample, the
     :term:`extractor <Extractor>`, the configured kernel with its sources, reads
-    the entry of the group that the row belongs to.
+    the entry of the group that the sample belongs to.
 
     A key is a group id. A value is an array, or a
     :class:`~vassi.containers.scoping.source_scope.Global`,

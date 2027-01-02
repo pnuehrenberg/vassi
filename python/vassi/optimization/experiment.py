@@ -187,7 +187,7 @@ def with_aggregator(
 
 
 type SamplingFn = protocols.SamplingFn[AnnotatedDataset, BaseExtractor, CategoryConfig]
-"""Function that draws the training rows of a fold from its train side.
+"""Function that draws the training samples of a fold from its train side.
 
 It is a :class:`vassi.containers.protocols.SamplingFn` for an annotated
 dataset, an extractor and a category configuration. It has to accept every
@@ -239,7 +239,7 @@ class SamplingFnFactory(Protocol):
     """Function that builds the sampling function of a trial from its parameters.
 
     :class:`~vassi.optimization.KFoldExperiment` calls it once per trial with
-    ``params``. The number of rows per category, ``min_per_stratum`` and other
+    ``params``. The number of samples per category, ``min_per_stratum`` and other
     settings of the sampling can therefore be part of the search. The sampling
     function gets the ``random_state`` of each fold directly from
     :meth:`~vassi.containers.dataset.AnnotatedDataset.k_fold_predict`. This
@@ -261,8 +261,8 @@ class SamplingFnFactory(Protocol):
             params: The pipeline parameters of the trial.
 
         Returns:
-            The sampling function, which draws the training rows of every fold
-            of the trial.
+            The sampling function, which draws the training samples of every
+            fold of the trial.
         """
         ...
 
@@ -354,9 +354,9 @@ class KFoldExperiment:
     """One trial of a search, run as a k-fold cross-validation.
 
     ``extractor_factory`` and ``sampling_function_factory`` are each called once
-    per trial with ``params``. The size of the sliding window, the number of rows
-    per category and similar settings can therefore be part of the search. If one
-    of the two functions takes further arguments, set them with
+    per trial with ``params``. The size of the sliding window, the number of
+    samples per category and similar settings can therefore be part of the search.
+    If one of the two functions takes further arguments, set them with
     :class:`functools.partial`. For a sampling function that does not use the
     parameters, :func:`~vassi.optimization.as_factory` makes the factory.
 
@@ -527,12 +527,12 @@ class KFoldExperiment:
                 then the same for every ``random_state``, but their numbers can
                 differ. Defaults to ``None``, which assigns each actor
                 separately.
-            random_state: Seed for the folds, the draw of the training rows and
-                the classifiers. A :class:`np.random.Generator
-                <numpy.random.Generator>` is converted to one integer seed
-                here. The numbers that it draws later stay the same. Defaults
-                to ``None``, which gives other folds and rows in each run. The
-                trial can then not be reproduced.
+            random_state: Seed for the folds, the draw of the training samples and
+                the classifiers. A
+                :class:`np.random.Generator <numpy.random.Generator>` is converted
+                to one integer seed here. The numbers that it draws later stay the
+                same. Defaults to ``None``, which gives other folds and samples in
+                each run. The trial can then not be reproduced.
 
         Raises:
             ValueError: If ``random_state`` is ``None`` and
@@ -595,7 +595,7 @@ class KFoldExperiment:
 
         :meth:`~vassi.containers.dataset.AnnotatedDataset.k_fold_predict` runs
         the cross-validation. Its page describes the errors for the folds and the
-        drawn rows in more detail.
+        drawn samples in more detail.
 
         Returns:
             The value for the search, the metrics and the postprocessing option
@@ -611,16 +611,16 @@ class KFoldExperiment:
                 the data outside it. ``categories`` lists the required ones. By
                 default, all categories of the dataset's configuration are
                 required.
-            ValueError: If the rows drawn for a fold lack a category of the
+            ValueError: If the samples drawn for a fold lack a category of the
                 configuration that the sampling function returned, or have a
                 category code that is not in it.
             ValueError: If a function passed as ``balance_sample_weights``
-                returns another number of weights than there are rows in the
+                returns another number of weights than there are samples in the
                 draw.
 
         Example:
             >>> from vassi.doc_fixtures.optimization import k_fold_experiment_two_cages
-            >>> # Toy fold count and sample sizes; production runs use larger settings.
+            >>> # Use more folds and samples for real data.
             >>> result = k_fold_experiment_two_cages().run()
             >>> round(result.score, 4)
             0.5608
@@ -841,8 +841,8 @@ def as_factory(
     """Make a factory from a sampling function that does not use the parameters.
 
     A search calls a factory with the parameters of each trial to get the
-    sampling function. The number of rows per category and similar settings can
-    then be part of the search. If your sampling function does not use the
+    sampling function. The number of samples per category and similar settings
+    can then be part of the search. If your sampling function does not use the
     parameters, you do not have to write a factory. The one that is returned here
     ignores ``params`` and gives the same sampling function for every trial. The
     sampling function still receives the ``random_state`` of each fold from
@@ -854,9 +854,9 @@ def as_factory(
     :class:`~vassi.optimization.KFoldExperiment`.
 
     Args:
-        sampling_function: Function that draws the training rows of a fold
-            from its train side, for one :term:`target <Target>` or for several.
-            It is called once per fold, with the ``random_state`` of the fold.
+        sampling_function: Function that draws the training samples of a fold from
+            its train side, for one :term:`target <Target>` or for several. It is
+            called once per fold, with the ``random_state`` of the fold.
 
     Returns:
         A factory that returns ``sampling_function`` for every trial.

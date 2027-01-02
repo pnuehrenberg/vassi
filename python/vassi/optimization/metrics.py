@@ -746,7 +746,7 @@ class MetricsSpec:
         ...         {"approach": 4, "background": 4}, extractor, background="background"
         ...     )
         ...     return features, labels, config
-        >>> # Use more folds and larger samples for real data.
+        >>> # Use more folds and samples for real data.
         >>> predicted = annotated.k_fold_predict(
         ...     2, DummyClassifier(strategy="uniform"), extractor, sampling_fn,
         ...     random_state=0,

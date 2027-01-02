@@ -275,7 +275,7 @@ def _counts(codes: object) -> list[int]:
 def _recorded(
     sampling_fn: object, draws: list[tuple[AnnotatedDataset, _Drawn]]
 ) -> _SamplingFn:
-    """A sampling function that adds each dataset and its drawn rows to ``draws``."""
+    """A sampling function that adds each dataset and its drawn samples to ``draws``."""
 
     def record(
         dataset: AnnotatedDataset,
@@ -334,7 +334,7 @@ def arena(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A folder with the example files, and the files that the guides make of them.
 
     The guides write the tracks, the annotations and the config. The tracks have 1440
-    rows of dyads.
+    samples of dyads.
     """
     folder = tmp_path_factory.mktemp("arena")
     write_files(folder)
@@ -616,7 +616,7 @@ def test_which_classifiers_accept_missing_neighbors(
         XGBClassifier(n_estimators=2),
     ):
         _ = classifier.fit(missing, labels)
-        # trained without NaN, it predicts rows with NaN
+        # trained without NaN, it predicts samples with NaN
         proba = classifier.fit(complete, labels).predict_proba(missing)
         assert np.isfinite(proba).all()
     _ = SharedTreesClassifier(n_estimators=2).fit(
@@ -1251,12 +1251,14 @@ def test_training_a_classifier_runs(trained: dict[str, object]) -> None:
     predicted_new = names["predicted_new"]
     assert isinstance(predicted_new, PredictedDataset)
     assert predicted_new.num_samples == 12 * 60
-    draw_all_rows = cast(_SamplingFn, names["draw_all_rows"])
-    _, labels, _ = draw_all_rows(train, cast(BaseExtractor, extractor), random_state=0)
+    draw_all_samples = cast(_SamplingFn, names["draw_all_samples"])
+    _, labels, _ = draw_all_samples(
+        train, cast(BaseExtractor, extractor), random_state=0
+    )
     assert _counts(labels) == _counts(train.y)
 
 
-def test_every_model_is_trained_on_the_same_number_of_rows_of_its_animals(
+def test_every_model_is_trained_on_the_same_number_of_samples_of_its_animals(
     arena: Path, trained: dict[str, object]
 ) -> None:
     draws: list[tuple[AnnotatedDataset, _Drawn]] = []
@@ -1300,7 +1302,7 @@ def test_fit_gives_the_model_of_a_draw_and_the_classifier(
         RandomForestClassifier(n_estimators=10), extractor, sampling_fn, random_state=0
     )
     ((_, (features, labels, _)),) = draws
-    # `fit` derives the seed, and the weights of the balanced rows are 1
+    # `fit` derives the seed, and the weights of the balanced samples are 1
     own = RandomForestClassifier(
         n_estimators=10, random_state=model.get_params()["random_state"]
     ).fit(features, labels)
@@ -1327,11 +1329,11 @@ def test_weights_and_balanced_class_weights_are_multiplied(
     train = cast(AnnotatedDataset, trained["train"])
 
     def shares(class_weight: str | None, balance: bool) -> list[float]:
-        """The share of each category in the total weight of the rows."""
+        """The share of each category in the total weight of the samples."""
         model, _ = train.fit(
             ensure_valid_classifier(DecisionTreeClassifier(class_weight=class_weight)),
             _distances_between_rats(),
-            _draw_all_rows(),
+            _draw_all_samples(),
             balance_sample_weights=balance,
             random_state=0,
         )
@@ -1340,7 +1342,7 @@ def test_weights_and_balanced_class_weights_are_multiplied(
 
     assert shares(None, balance=True) == [0.25] * 4
     assert shares("balanced", balance=False) == [0.25] * 4
-    # the background has 600 rows, and each behavior has 120
+    # the background has 600 samples, and each behavior has 120
     assert shares("balanced", balance=True) == [0.0625, 0.3125, 0.3125, 0.3125]
 
 
@@ -1364,7 +1366,7 @@ def test_several_targets_runs(several_targets: dict[str, object]) -> None:
     assert cv.actors == train.actors
     assert final.actors == test.actors
 
-    # all rows of a behavior are drawn
+    # all samples of a behavior are drawn
     drawn = cast(npt.NDArray[np.float32], several_targets["y"])
     np.testing.assert_array_equal((drawn == 1).sum(axis=0), (train.y == 1).sum(axis=0))
 
@@ -1453,7 +1455,7 @@ def test_folds_of_several_targets_can_lack_a_rare_contact(
     scores = predicted.discretize().f1_score_timestamps()
     assert min(score.min() for score in scores.values()) > 0.8
 
-    # without a contact in the training rows, the fit raises an error
+    # without a contact in the training samples, the fit raises an error
     without = rare.with_selection([(session, "rat_c") for session in SESSIONS])
     with pytest.raises(ValueError, match='^target "contact": sampling_fn drew no row'):
         _ = without.fit(classifier, actor_keypoint_extractor(), sampling_fn)
@@ -1764,11 +1766,11 @@ def test_an_animal_in_two_groups_is_on_both_sides_without_a_grouping(
     assert _animals(train) & _animals(test)
 
 
-def test_rows_toward_a_held_out_rat_give_away_labels_alike_in_both_directions(
+def test_samples_toward_a_held_out_rat_leak_labels_alike_in_both_directions(
     rats: Dataset,
 ) -> None:
     extractor = _distances_between_rats()
-    draw_all_rows = _draw_all_rows()
+    draw_all_samples = _draw_all_samples()
     annotated = rats.with_annotations(
         _random_mutual_labels(ETHOGRAM, seed=0), category_config=_CONFIG
     )
@@ -1786,13 +1788,13 @@ def test_rows_toward_a_held_out_rat_give_away_labels_alike_in_both_directions(
         assert isinstance(selected, AnnotatedDataset)
         return selected
 
-    def draw_selected_rows(
+    def draw_selected_samples(
         dataset: AnnotatedDataset,
         extractor: BaseExtractor,
         *,
         random_state: int | None = None,
     ) -> _Drawn:
-        return draw_all_rows(select(dataset), extractor, random_state=random_state)
+        return draw_all_samples(select(dataset), extractor, random_state=random_state)
 
     def cross_validated_score(sampling_fn: _SamplingFn) -> float:
         predicted = annotated.k_fold_predict(
@@ -1807,13 +1809,13 @@ def test_rows_toward_a_held_out_rat_give_away_labels_alike_in_both_directions(
 
     assert select(train).num_samples == train.num_samples / 2
     # the labels are random: chance is 1 of 4
-    assert _test_score(train, test, extractor, draw_all_rows) == 1.0
-    assert _test_score(train, test, extractor, draw_selected_rows) < 0.35
-    assert cross_validated_score(draw_all_rows) == 1.0
-    assert cross_validated_score(draw_selected_rows) < 0.35
+    assert _test_score(train, test, extractor, draw_all_samples) == 1.0
+    assert _test_score(train, test, extractor, draw_selected_samples) < 0.35
+    assert cross_validated_score(draw_all_samples) == 1.0
+    assert cross_validated_score(draw_selected_samples) < 0.35
 
 
-def test_the_selection_of_several_targets_leaves_out_rows_toward_held_out_rats(
+def test_the_selection_of_several_targets_leaves_out_samples_toward_held_out_rats(
     tmp_path: Path,
 ) -> None:
     write_rats(tmp_path / "rats.arrow", _N_TIMESTAMPS)
@@ -1828,7 +1830,7 @@ def test_the_selection_of_several_targets_leaves_out_rows_toward_held_out_rats(
     assert isinstance(train, MultiTargetDataset)
     assert isinstance(test, MultiTargetDataset)
     extractor = _distances_between_rats()
-    # a full tree repeats the label of a row with the same distance
+    # a full tree repeats the label of a sample with the same distance
     classifier = OneClassifierPerTarget(
         ensure_valid_classifier(DecisionTreeClassifier(random_state=0))
     )
@@ -1862,7 +1864,7 @@ def test_the_selection_of_several_targets_leaves_out_rows_toward_held_out_rats(
     assert max(scores(selected)) < 0.6
 
 
-def test_a_held_out_neighbor_gives_away_labels_unless_groups_stay_whole(
+def test_a_held_out_neighbor_leaks_labels_unless_groups_stay_whole(
     arena: Path,
 ) -> None:
     individuals = Dataset.from_file(arena / "rats.arrow", element_type="individual")
@@ -1885,7 +1887,7 @@ def test_a_held_out_neighbor_gives_away_labels_unless_groups_stay_whole(
 
     def score(group_by: grouping_scope.Actor | grouping_scope.Group) -> float:
         train, test = annotated.split(0.67, group_by=group_by, random_state=0)
-        return _test_score(train, test, extractor, _draw_all_rows())
+        return _test_score(train, test, extractor, _draw_all_samples())
 
     assert score(grouping_scope.Actor({rat: rat for rat in RATS})) > 0.6
     by_group = grouping_scope.Group({group: group for group, _ in annotated.actors})
@@ -1918,10 +1920,10 @@ def _distances_between_rats() -> KernelExtractor:
     )
 
 
-def _draw_all_rows() -> _SamplingFn:
-    """The function of `training_a_classifier` that draws every row."""
-    functions = _functions("training_a_classifier", "all_rows", "draw_all_rows")
-    return cast(_SamplingFn, functions["draw_all_rows"])
+def _draw_all_samples() -> _SamplingFn:
+    """The function of `training_a_classifier` that draws every sample."""
+    functions = _functions("training_a_classifier", "all_samples", "draw_all_samples")
+    return cast(_SamplingFn, functions["draw_all_samples"])
 
 
 def _test_score(
@@ -1937,7 +1939,7 @@ def _test_score(
     return float(predicted.f1_score_timestamps().mean())
 
 
-def test_a_category_without_rows_is_skipped_by_a_draw(
+def test_a_category_without_samples_is_skipped_by_a_draw(
     tmp_path: Path,
 ) -> None:
     labeled = partly_scored_rats(tmp_path)
@@ -1952,7 +1954,7 @@ def test_a_category_without_rows_is_skipped_by_a_draw(
     assert len(unscored.target("contact").num_samples_by_category()) < 2
 
 
-def test_a_model_has_the_categories_of_its_training_rows(
+def test_a_model_has_the_categories_of_its_training_samples(
     rats: Dataset,
 ) -> None:
     observations = dyad_intervals([(0, 9, *_A_TO_B, "approach")])
@@ -2025,7 +2027,7 @@ def test_probabilities_of_other_actors_or_targets_attach_without_an_error() -> N
     np.testing.assert_array_equal(swapped.target("contact").y_proba, approach)
 
 
-def test_sampling_draws_labeled_rows() -> None:
+def test_sampling_draws_labeled_samples() -> None:
     annotated = sparsely_annotated_dataset_two_cages()
     names = _run(
         "sampling",
@@ -2108,7 +2110,7 @@ def test_attached_bouts_label_unscored_time_and_have_no_background(
     assert annotated.num_samples_by_category() == {"approach": 41}
 
 
-def test_actors_of_one_target_select_the_same_rows_in_all() -> None:
+def test_actors_of_one_target_select_the_same_samples_in_all() -> None:
     both = predicted_multi_target_dataset_two_cages()
     for side in both.target("approach").split(0.5, random_state=0):
         selected = both.with_selection(side.actors)

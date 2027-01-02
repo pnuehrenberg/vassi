@@ -451,7 +451,7 @@ impl PyMultiTargetDataset {
     }
 
     //  @pyi-doc:MultiTargetDataset.sample_by_categories:python/vassi/containers/multi_target/__init__.pyi
-    /// Draw training rows by the categories of the targets.
+    /// Draw training samples by the categories of the targets.
     #[allow(clippy::type_complexity)]
     #[pyo3(signature = (category_sizes, extractor, *, pinned=None, min_per_stratum=1, random_state=None))]
     fn sample_by_categories<'py>(

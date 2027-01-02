@@ -444,12 +444,12 @@ class Group:
 
         Returns:
             A list with one dict per interval, in the order of the elements and
-            then of the timestamps. ``"global_start"`` is the row of its first
-            timestamp, counted from 0 over all elements. ``"len"`` is its number
-            of timestamps. ``"category_code"`` is the position of its category
-            in the configuration of the annotations, or ``None`` for timestamps
-            without a label. All timestamps of a group without annotations have
-            ``None``.
+            then of the timestamps. ``"global_start"`` is the position of its
+            first timestamp, counted from 0 over all elements. ``"len"`` is its
+            number of timestamps. ``"category_code"`` is the position of its
+            category in the configuration of the annotations, or ``None`` for
+            timestamps without a label. All timestamps of a group without
+            annotations have ``None``.
 
         Example:
             >>> from vassi.doc_fixtures.containers import group_two_dyads
@@ -567,13 +567,14 @@ class Group:
     def sampler(
         self, *, random_state: int | np.random.Generator | None = None
     ) -> Sampler:
-        """Create a sampler that draws rows from this group.
+        """Create a sampler that draws samples from this group.
 
         ``group.sampler(random_state=0)`` is the same as
         ``Sampler(group, random_state=0)``. The methods of a
-        :class:`~vassi.containers.sampling.Sampler` do not change it but return a new
-        one. The sampler that a draw returns leaves out the drawn rows. Use it
-        for the next draw to get other rows. Rows that you pin with
+        :class:`~vassi.containers.sampling.Sampler` do not change it but return
+        a new one. The sampler that a draw returns leaves out the drawn
+        :term:`samples <Sample>`, single timestamps of individuals or dyads. Use
+        it for the next draw to get other samples. Samples that you pin with
         :meth:`Sampler.with_pinned <vassi.containers.sampling.Sampler.with_pinned>`
         are part of the next draw.
 
@@ -582,11 +583,11 @@ class Group:
                 :class:`numpy.random.Generator`, from which one number is drawn
                 as the seed. Defaults to ``None``. The operating system then
                 supplies the seed, and a second run of the same code draws other
-                rows.
+                samples.
 
         Returns:
             A new :class:`~vassi.containers.sampling.Sampler` without excluded and
-            pinned rows.
+            pinned samples.
 
         Example:
             >>> from vassi.doc_fixtures.containers import group_two_dyads
@@ -706,7 +707,7 @@ class Group:
 
         Warning:
             Whole numbers in another unit, such as seconds, are read as
-            timestamps and label the wrong rows without an error. If all
+            timestamps and label the wrong ones without an error. If all
             intervals lie outside the timestamps of their elements, or belong to
             elements that are not in this group, the method does not raise an
             error either. Every timestamp is then background, or unlabeled with
@@ -1194,7 +1195,7 @@ class PredictedGroup(Group):
         The configuration can differ from the one of the annotations,
         :attr:`~vassi.containers.group.AnnotatedGroup.category_config`. A
         configuration that a :class:`~vassi.containers.sampling.Sampler` returned
-        contains only the sampled categories.
+        contains only the categories named in the ``category_sizes`` of the draw.
         """
         ...
 
@@ -1304,8 +1305,8 @@ class PredictedGroup(Group):
 
         Args:
             window_size: Length of the window in timestamps, a positive odd
-                number. The window is centered on the timestamp that is
-                computed. With ``1``, the probabilities stay the same.
+                number. The window is centered on the current timestamp. With
+                ``1``, the probabilities stay the same.
             mode: Value that is computed from each window. Either ``"min"``,
                 ``"max"``, ``"mean"`` or ``"median"``, or a tuple
                 ``("quantile", q)`` with ``q`` in ``[0, 1]``.
@@ -1560,11 +1561,11 @@ class PredictedGroup(Group):
           ``max_probability``
         - ``y_proba``, the probabilities of this group, of shape
           ``(num_samples, n_categories)``
-        - ``sample_index``, the :class:`np.int64 <numpy.int64>` rows of
-          ``y_proba`` that the intervals cover, in the order of the rows of
-          ``table``
+        - ``sample_index``, the :class:`np.int64 <numpy.int64>` indices of the
+          samples that the intervals cover, in the order of the rows of
+          ``table``. ``y_proba[sample_index]`` gives their probabilities
         - ``sample_category``, the predicted category code of each of these
-          rows, as :class:`np.uint8 <numpy.uint8>`
+          samples, as :class:`np.uint8 <numpy.uint8>`
         - ``row_offsets``, a strictly increasing :class:`np.int64 <numpy.int64>`
           array of length ``len(table) + 1``, where
           ``sample_index[row_offsets[i]:row_offsets[i + 1]]`` belongs to row
@@ -1722,7 +1723,7 @@ class AnnotatedPredictedGroup(AnnotatedGroup):
         configuration can differ from the one of the annotations,
         :attr:`~vassi.containers.group.AnnotatedGroup.category_config`. A
         configuration that a :class:`~vassi.containers.sampling.Sampler` returned
-        contains only the sampled categories.
+        contains only the categories named in the ``category_sizes`` of the draw.
         """
         ...
 

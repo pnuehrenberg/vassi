@@ -1,19 +1,21 @@
-"""Draw training rows from a group or a dataset and compute their features.
+"""Draw training samples from a group or a dataset and compute their features.
 
-A training row is one :term:`timestamp <Timestamp>`, a position on the time
-axis, of one individual or of one :term:`dyad <Dyad>`, an ordered pair of two
-individuals. The module contains these classes:
+A :term:`sample <Sample>` is one :term:`timestamp <Timestamp>`, a position on
+the time axis, of one individual or of one :term:`dyad <Dyad>`, an ordered pair
+of two individuals. It includes the features at this timestamp and, if it is
+annotated, its label. The module contains these classes:
 
-- :class:`~vassi.containers.sampling.Sampler` draws rows from a :term:`group <Group>`,
-  a set of individuals observed together, or from a :term:`dataset <Dataset>`, a
-  collection of groups. The draws are :term:`stratified <Stratified>`, which
-  means that they reserve rows for each interval of a behavior and split the
-  rest in proportion to the rows left in each interval. You can set a size for
-  each behavior, and restrict a draw of dyads by the neighbor rank of the
-  recipient, for example to the nearest neighbor of the actor.
+- :class:`~vassi.containers.sampling.Sampler` draws samples from a
+  :term:`group <Group>`, a set of individuals observed together, or from a
+  :term:`dataset <Dataset>`, a collection of groups. The
+  :term:`stratified <Stratified>` draws reserve samples for each interval of a
+  behavior and split the rest in proportion to the samples left in each
+  interval. You can set a size for each behavior, and restrict a draw of dyads
+  by the neighbor rank of the recipient, for example to the nearest neighbor of
+  the actor.
 - :class:`~vassi.containers.sampling.KernelExtractor` computes the features of the
-  drawn rows. It combines a :term:`kernel <Kernel>`, the compiled computation of
-  the features, with the columns and arrays that the kernel reads.
+  drawn samples. It combines a :term:`kernel <Kernel>`, the compiled computation
+  of the features, with the columns and arrays that the kernel reads.
 - :class:`~vassi.containers.sampling.NeighborExtractor` computes the features of an
   individual toward its nearest neighbors.
 - :class:`~vassi.containers.sampling.CombinedExtractor` puts the columns of several
@@ -26,16 +28,16 @@ individuals. The module contains these classes:
   the neighbors of an animal.
 
 Start with :class:`~vassi.containers.sampling.Sampler`.
-:meth:`~vassi.containers.sampling.Sampler.sample_by_categories` draws rows by behavior
-and returns their features and labels for the training of a classifier.
-:meth:`~vassi.containers.sampling.Sampler.sample` draws from all intervals and returns
-the features without labels.
-:meth:`~vassi.containers.sampling.Sampler.subsample_indices` returns only the indices
-of the rows. Behaviors that can occur at the same time belong to different
-:term:`targets <Target>`, each a set of categories that exclude each other. To
-draw rows for several targets, use
-:meth:`~vassi.containers.multi_target.MultiTargetDataset.sample_by_categories` of the
-dataset.
+:meth:`~vassi.containers.sampling.Sampler.sample_by_categories` draws samples by
+behavior and returns their features and labels for the training of a classifier.
+:meth:`~vassi.containers.sampling.Sampler.sample` draws from all intervals and
+returns the features without labels.
+:meth:`~vassi.containers.sampling.Sampler.subsample_indices` returns only the
+indices of the samples. Behaviors that can occur at the same time belong to
+different :term:`targets <Target>`, each a set of exclusive categories. To draw
+samples for several targets, use
+:meth:`~vassi.containers.multi_target.MultiTargetDataset.sample_by_categories`
+of the dataset.
 """
 
 from __future__ import annotations
@@ -352,7 +354,7 @@ class KernelExtractor(BaseExtractor):
     :term:`extractor <Extractor>` connects each of these names to a trajectory
     column or an array. Pass it to :meth:`~vassi.containers.sampling.Sampler.sample`
     or :meth:`~vassi.containers.sampling.Sampler.sample_by_categories` to get a
-    feature matrix with one row per drawn timestamp and one column per feature.
+    feature matrix with one row per drawn sample and one column per feature.
 
     ``actor_sources`` and ``recipient_sources`` map the names of
     :term:`trajectory <Trajectory>` columns, the time series of an individual,
@@ -515,11 +517,11 @@ class KernelExtractor(BaseExtractor):
 class NeighborExtractor(BaseExtractor):
     """Features of an individual toward its nearest neighbors.
 
-    A row contains the features of one :term:`individual <Individual>` toward
-    each of its ``k`` nearest neighbors at one :term:`timestamp <Timestamp>`, a
-    time index of the group. Use the extractor if a behavior depends on the
-    animals around an individual. The neighbors are chosen again at every
-    timestamp.
+    A :term:`sample <Sample>` contains the features of one
+    :term:`individual <Individual>` toward each of its ``k`` nearest neighbors
+    at one :term:`timestamp <Timestamp>`, a time index of the group. Use the
+    extractor if a behavior depends on the animals around an individual. The
+    neighbors are chosen again at every timestamp.
 
     The features come from an extractor for :term:`dyads <Dyad>`, ordered pairs
     of an actor and a recipient. The individual is the actor, and the neighbor
@@ -578,7 +580,7 @@ class NeighborExtractor(BaseExtractor):
         >>> extractor.names()[1]
         'neighbor 1: distance(<actor.0, recipient.0>)'
         >>> features, _ = dataset_three_individuals().sampler().sample(1.0, extractor)
-        >>> # The rats are at x = 0, 1 and 2. These rows are the first of each.
+        >>> # The rats are at x = 0, 1 and 2. These samples are the first of each.
         >>> features[[0, 8, 16]].tolist()
         [[1.0, 2.0], [1.0, 1.0], [1.0, 2.0]]
 
@@ -661,8 +663,8 @@ class CombinedExtractor(BaseExtractor):
     :class:`~vassi.containers.sampling.CombinedExtractor`. The matrix has Fortran
     order if one of the extractors has it, and C order otherwise.
 
-    The extractors read the same rows. Each of them has to fit the container. An
-    error about one of them begins with its name in the mapping, as in
+    The extractors read the same samples. Each of them has to fit the container.
+    An error about one of them begins with its name in the mapping, as in
     ``extractor 'window': ...``.
 
     ``print(extractor)`` shows the number of columns of each extractor, for
@@ -697,62 +699,63 @@ class CombinedExtractor(BaseExtractor):
     def __repr__(self) -> str: ...
 
 class Sampler:
-    """Random draws of rows from a group or a dataset, stratified by interval.
+    """Random draws of samples from a group or a dataset, stratified by interval.
 
-    A row is one :term:`timestamp <Timestamp>`, an integer time index, of one
-    :term:`individual <Individual>` or :term:`dyad <Dyad>`, an ordered pair of
-    two individuals. The container is a :class:`~vassi.containers.group.Group`, a set
-    of individuals observed together, or a :class:`~vassi.containers.dataset.Dataset`,
-    a collection of groups. It can have annotations and predictions. The index
-    of a row is its position in the arrays of the container that have one entry
-    per timestamp. For example, ``container.y[indices]`` gives the labels of
-    drawn rows and ``container.y_proba[indices]`` their probabilities.
+    A :term:`sample <Sample>` is one :term:`timestamp <Timestamp>`, an integer
+    time index, of one :term:`individual <Individual>` or :term:`dyad <Dyad>`,
+    an ordered pair of two individuals. The container is a
+    :class:`~vassi.containers.group.Group`, a set of individuals observed
+    together, or a :class:`~vassi.containers.dataset.Dataset`, a collection of
+    groups. It can have annotations and predictions. The index of a sample is
+    its position in the arrays of the container that have one entry per
+    timestamp. For example, ``container.y[indices]`` gives the labels of drawn
+    samples and ``container.y_proba[indices]`` their probabilities.
 
-    A draw returns each row at most once. It does not change this sampler but
-    returns a new one, which also excludes the drawn rows. Its
-    :attr:`~vassi.containers.sampling.Sampler.excluded` array contains them, and its
-    :attr:`~vassi.containers.sampling.Sampler.pinned` array is empty. Use the new
-    sampler for the next draw to get other rows. A second draw from this sampler
-    can contain the same rows. If you repeat a call on it without a
-    ``random_state``, the result is the same every time.
+    A draw returns each sample at most once. It does not change this sampler but
+    returns a new one, which also excludes the drawn samples. Its
+    :attr:`~vassi.containers.sampling.Sampler.excluded` array contains them, and
+    its :attr:`~vassi.containers.sampling.Sampler.pinned` array is empty. Use
+    the new sampler for the next draw to get other samples. A second draw from
+    this sampler can contain the same samples. If you repeat a call on it
+    without a ``random_state``, the result is the same every time.
 
     Draws are :term:`stratified <Stratified>` by :term:`interval <Interval>`, an
     uninterrupted stretch of timestamps in one category. A draw first reserves
-    ``min_per_stratum`` rows for each interval. It then splits the rest of its
-    size in proportion to the eligible rows that are left in each interval.
-    Eligible rows are those that are neither excluded nor pinned. The draw treats
-    an unlabeled stretch like an interval. In a container without annotations,
-    each individual or dyad counts as one interval.
+    ``min_per_stratum`` samples for each interval. It then splits the rest of its
+    size in proportion to the eligible samples that are left in each interval.
+    A sample is eligible if it is neither excluded nor pinned. The draw treats an
+    unlabeled stretch like an interval. In a container without annotations, each
+    individual or dyad counts as one interval.
 
     :meth:`~vassi.containers.sampling.Sampler.sample` and
     :meth:`~vassi.containers.sampling.Sampler.subsample_indices` draw from all
     intervals and do not balance the categories. A category with more eligible
-    timestamps gets more rows, and the reservation raises the share of a
+    timestamps gets more samples, and the reservation raises the share of a
     category that consists of many short intervals.
     :meth:`~vassi.containers.sampling.Sampler.sample_by_categories` and
-    :meth:`~vassi.containers.sampling.Sampler.subsample_indices_by_categories` take a
-    size for each category and split it over the intervals of this category in
-    the same way. Use them to train a classifier if some behaviors are much
-    rarer than others.
+    :meth:`~vassi.containers.sampling.Sampler.subsample_indices_by_categories`
+    take a size for each category and split it over the intervals of this
+    category in the same way. Use them to train a classifier if some behaviors
+    are much rarer than others.
 
     The methods whose name starts with ``sample`` compute the features of the
-    drawn rows with an :term:`extractor <Extractor>`, for example a
+    drawn samples with an :term:`extractor <Extractor>`, for example a
     :class:`~vassi.containers.sampling.KernelExtractor`. Those that start with
-    ``subsample`` return the indices of the rows.
+    ``subsample`` return the indices of the samples.
     :meth:`~vassi.containers.sampling.Sampler.sample_from` and
-    :meth:`~vassi.containers.sampling.Sampler.subsample_indices_from` draw from rows
-    that you pass. For annotated dyads,
-    :meth:`~vassi.containers.sampling.Sampler.where` returns the rows with a given
-    behavior or neighbor rank without a draw, and
-    :meth:`~vassi.containers.sampling.Sampler.subsample_foreground_with_other` draws
-    rows in which the actor is active toward another recipient.
+    :meth:`~vassi.containers.sampling.Sampler.subsample_indices_from` draw from
+    samples that you pass. For annotated dyads,
+    :meth:`~vassi.containers.sampling.Sampler.where` returns the samples with a
+    given behavior or neighbor rank without a draw, and
+    :meth:`~vassi.containers.sampling.Sampler.subsample_foreground_with_other`
+    draws samples in which the actor is active toward another recipient.
 
     Create a sampler with ``Sampler(container, *, random_state=None)`` or with
     ``container.sampler(random_state=None)``. ``random_state`` is the seed of
     the random generator of the sampler. It is an :class:`int` or a
     :class:`numpy.random.Generator`, from which one number is drawn as the seed.
     With the default ``None``, the operating system supplies the seed, and a
-    second run of the same code draws other rows.
+    second run of the same code draws other samples.
 
     Each draw has a ``random_state`` too. With ``None``, it uses the generator
     of the sampler, and the new sampler continues where this draw stopped. A
@@ -761,7 +764,7 @@ class Sampler:
 
     ``print(sampler)`` shows
     ``Sampler(AnnotatedDataset[Dyad], samples=32, excluded=0)``, with the class
-    of the container, its number of rows and the number of excluded ones.
+    of the container, its number of samples and the number of excluded ones.
 
     Example:
         >>> from vassi.containers.sampling import Sampler
@@ -795,19 +798,19 @@ class Sampler:
     ) -> None: ...
     @property
     def excluded(self) -> np.ndarray[tuple[int], np.dtype[np.uint64]]:
-        """Indices of the rows that later draws leave out, in ascending order."""
+        """Indices of the samples that later draws leave out, in ascending order."""
         ...
 
     @property
     def pinned(self) -> np.ndarray[tuple[int], np.dtype[np.uint64]]:
-        """Indices of the rows that the next draw has to return, in ascending order."""
+        """Indices of samples that the next draw has to return, in ascending order."""
         ...
 
     def reset(self) -> Sampler:
-        """Return a sampler without excluded and pinned rows.
+        """Return a sampler without excluded and pinned samples.
 
         The new sampler has the same container and the same generator state. Its
-        next draw can return any row again.
+        next draw can return any sample again.
 
         Returns:
             A new :class:`~vassi.containers.sampling.Sampler` with empty
@@ -832,32 +835,34 @@ class Sampler:
         indices: np.ndarray[tuple[int], np.dtype[np.int64]]
         | np.ndarray[tuple[int], np.dtype[np.uint64]],
     ) -> Sampler:
-        """Return a sampler whose next draw includes the given rows.
+        """Return a sampler whose next draw includes the given samples.
 
-        The rows are added to the pinned ones. After ``[0, 1]`` and then
-        ``[1, 2]``, the rows ``[0, 1, 2]`` are pinned. The excluded rows stay
-        the same.
+        The samples are added to the pinned ones. After ``[0, 1]`` and then
+        ``[1, 2]``, the samples ``[0, 1, 2]`` are pinned. The excluded samples
+        stay the same.
 
-        The next draw returns every pinned row and fills the rest of its size
-        with a stratified draw from the other rows that the call allows. The
-        result is in ascending order, including the pinned rows. The rows are
-        pinned for one draw, and the sampler that it returns does not pin any.
+        The next draw returns every pinned sample and fills the rest of its size
+        with a stratified draw from the other samples that the call allows. The
+        result is in ascending order, including the pinned samples. The samples
+        are pinned for one draw, and the sampler that it returns does not pin
+        any.
 
         Note:
-            Every pinned row is returned, also if there are more of them than
-            the size of the draw. The result then has more rows than that size.
+            Every pinned sample is returned, also if there are more of them than
+            the size of the draw. The result then has more samples than that
+            size.
 
         Args:
-            indices: 1-D array of row indices, signed or unsigned 64-bit
-                integers. They have to be rows of the container that are not in
-                :attr:`~vassi.containers.sampling.Sampler.excluded`.
+            indices: 1-D array of sample indices, signed or unsigned 64-bit
+                integers. They have to be samples of the container that are not
+                in :attr:`~vassi.containers.sampling.Sampler.excluded`.
 
         Returns:
-            A new :class:`~vassi.containers.sampling.Sampler` with the given rows
-            added to :attr:`~vassi.containers.sampling.Sampler.pinned`.
+            A new :class:`~vassi.containers.sampling.Sampler` with the given
+            samples added to :attr:`~vassi.containers.sampling.Sampler.pinned`.
 
         Raises:
-            IndexError: If an index is past the last row of the container.
+            IndexError: If an index is past the last sample of the container.
             ValueError: If an index is excluded or negative.
 
         Example:
@@ -877,24 +882,24 @@ class Sampler:
         indices: np.ndarray[tuple[int], np.dtype[np.int64]]
         | np.ndarray[tuple[int], np.dtype[np.uint64]],
     ) -> Sampler:
-        """Return a sampler that leaves out the given rows in all later draws.
+        """Return a sampler that leaves out the given samples in all later draws.
 
-        The rows are added to the excluded ones, and each later draw adds its
-        rows too. The pinned rows stay the same.
+        The samples are added to the excluded ones, and each later draw adds its
+        samples too. The pinned samples stay the same.
         :meth:`~vassi.containers.sampling.Sampler.reset` removes all exclusions.
 
         Args:
-            indices: 1-D array of row indices, signed or unsigned 64-bit
-                integers. They have to be rows of the container that are not in
-                :attr:`~vassi.containers.sampling.Sampler.pinned`. A row cannot be
-                both pinned and excluded.
+            indices: 1-D array of sample indices, signed or unsigned 64-bit
+                integers. They have to be samples of the container that are not
+                in :attr:`~vassi.containers.sampling.Sampler.pinned`. A sample
+                cannot be both pinned and excluded.
 
         Returns:
-            A new :class:`~vassi.containers.sampling.Sampler` with the given rows
-            added to :attr:`~vassi.containers.sampling.Sampler.excluded`.
+            A new :class:`~vassi.containers.sampling.Sampler` with the given
+            samples added to :attr:`~vassi.containers.sampling.Sampler.excluded`.
 
         Raises:
-            IndexError: If an index is past the last row of the container.
+            IndexError: If an index is past the last sample of the container.
             ValueError: If an index is pinned or negative.
 
         Example:
@@ -915,15 +920,16 @@ class Sampler:
         min_per_stratum: int = 1,
         random_state: int | np.random.Generator | None = None,
     ) -> tuple[np.ndarray[tuple[int], np.dtype[np.uint64]], Sampler]:
-        """Draw rows from all intervals and return their indices.
+        """Draw samples from all intervals and return their indices.
 
-        Every pinned row is returned. For the rest of ``size``, the draw first
-        reserves ``min_per_stratum`` rows for each interval. The remainder is
-        split in proportion to the eligible rows that are left in each interval.
-        Eligible rows are those that are neither excluded nor pinned.
+        Every pinned sample is returned. For the rest of ``size``, the draw
+        first reserves ``min_per_stratum`` samples for each interval. The
+        remainder is split in proportion to the eligible samples that are left
+        in each interval. A sample is eligible if it is neither excluded nor
+        pinned.
 
         The draw does not balance the categories. A category with more eligible
-        timestamps gets more rows, and the reservation raises the share of a
+        timestamps gets more samples, and the reservation raises the share of a
         category that consists of many short intervals. To set a size for each
         category, use
         :meth:`~vassi.containers.sampling.Sampler.subsample_indices_by_categories`.
@@ -933,16 +939,17 @@ class Sampler:
         :meth:`~vassi.containers.sampling.Sampler.subsample_indices_from`.
 
         Args:
-            size: Number of rows, either as a count (:class:`int`) or as a
-                fraction (:class:`float` in ``(0, 1]``) of the rows that are not
-                excluded. Pinned rows count toward the size. A fraction is
-                rounded to the nearest number of rows, and a half is rounded up.
-                If the count is larger than the number of rows that are not
-                excluded, all of them are returned without an error.
-            min_per_stratum: Number of rows to reserve for each interval. An
-                interval with fewer eligible rows reserves all of them. If the
-                size is too small for all reservations, it is split in
-                proportion to them, and some intervals may not get a row.
+            size: Number of samples, either as a count (:class:`int`) or as a
+                fraction (:class:`float` in ``(0, 1]``) of the samples that are
+                not excluded. Pinned samples count toward the size. A fraction
+                is rounded to the nearest number of samples, and a half is
+                rounded up. If the count is larger than the number of samples
+                that are not excluded, all of them are returned without an
+                error.
+            min_per_stratum: Number of samples to reserve for each interval. An
+                interval with fewer eligible samples reserves all of them. If
+                the size is too small for all reservations, it is split in
+                proportion to them, and some intervals may not get a sample.
                 Defaults to ``1``.
             random_state: An :class:`int` seed or a
                 :class:`numpy.random.Generator` for this draw only. Defaults to
@@ -950,14 +957,15 @@ class Sampler:
 
         Returns:
             A pair ``(indices, new_sampler)``. ``indices`` is a 1-D array of the
-            drawn rows in ascending order. ``new_sampler`` is a
-            :class:`~vassi.containers.sampling.Sampler` that also excludes these rows.
+            drawn samples in ascending order. ``new_sampler`` is a
+            :class:`~vassi.containers.sampling.Sampler` that also excludes these
+            samples.
 
         Raises:
-            ValueError: If all rows of the container are excluded, or if it does
-                not have any.
+            ValueError: If all samples of the container are excluded, or if it
+                does not have any.
             ValueError: If ``size`` is negative, 0, a fraction above 1, or a
-                fraction that is rounded to 0 rows.
+                fraction that is rounded to 0 samples.
 
         Example:
             >>> from vassi.containers.sampling import Sampler
@@ -986,29 +994,30 @@ class Sampler:
         min_per_stratum: int = 1,
         random_state: int | np.random.Generator | None = None,
     ) -> tuple[np.ndarray[tuple[int], np.dtype[np.uint64]], Sampler]:
-        """Draw from the given rows and return the indices of the drawn ones.
+        """Draw from the given samples and return the indices of the drawn ones.
 
-        Every pinned row is returned. For the rest of ``size``, the draw first
-        reserves ``min_per_stratum`` rows for each interval. The remainder is
-        split in proportion to the eligible rows that are left in each interval.
-        Eligible rows are those in ``pool`` that are neither excluded nor
-        pinned. Indices in ``pool`` that are past the last row or already
-        excluded are ignored without an error.
+        Every pinned sample is returned. For the rest of ``size``, the draw
+        first reserves ``min_per_stratum`` samples for each interval. The
+        remainder is split in proportion to the eligible samples that are left
+        in each interval. A sample in ``pool`` is eligible if it is neither
+        excluded nor pinned. Indices in ``pool`` that are past the last sample
+        or already excluded are ignored without an error.
 
         Args:
-            pool: 1-D array of the row indices to draw from, signed or unsigned
-                64-bit integers. List each row once. With repeated rows, the
-                draw can return fewer rows than ``size``.
-            size: Number of rows, either as a count (:class:`int`) or as a
-                fraction (:class:`float` in ``(0, 1]``) of the eligible rows of
-                ``pool`` and the pinned ones together. Pinned rows count toward
-                the size. A fraction is rounded to the nearest number of rows,
-                and a half is rounded up. If the count is larger than the number
-                of these rows, all of them are returned without an error.
-            min_per_stratum: Number of rows to reserve for each interval. An
-                interval with fewer eligible rows reserves all of them. If the
-                size is too small for all reservations, it is split in
-                proportion to them, and some intervals may not get a row.
+            pool: 1-D array of the sample indices to draw from, signed or
+                unsigned 64-bit integers. List each sample once. With repeated
+                samples, the draw can return fewer samples than ``size``.
+            size: Number of samples, either as a count (:class:`int`) or as a
+                fraction (:class:`float` in ``(0, 1]``) of the eligible samples
+                of ``pool`` and the pinned ones together. Pinned samples count
+                toward the size. A fraction is rounded to the nearest number of
+                samples, and a half is rounded up. If the count is larger than
+                the number of these samples, all of them are returned without an
+                error.
+            min_per_stratum: Number of samples to reserve for each interval. An
+                interval with fewer eligible samples reserves all of them. If
+                the size is too small for all reservations, it is split in
+                proportion to them, and some intervals may not get a sample.
                 Defaults to ``1``.
             random_state: An :class:`int` seed or a
                 :class:`numpy.random.Generator` for this draw only. Defaults to
@@ -1016,18 +1025,19 @@ class Sampler:
 
         Returns:
             A pair ``(indices, new_sampler)``. ``indices`` is a 1-D array of the
-            drawn rows in ascending order. It includes the rows that are pinned
-            with :meth:`~vassi.containers.sampling.Sampler.with_pinned`, also those
-            outside ``pool``. ``new_sampler`` is a
-            :class:`~vassi.containers.sampling.Sampler` that also excludes all these
-            rows.
+            drawn samples in ascending order. It includes the samples that are
+            pinned with :meth:`~vassi.containers.sampling.Sampler.with_pinned`,
+            also those outside ``pool``. ``new_sampler`` is a
+            :class:`~vassi.containers.sampling.Sampler` that also excludes all
+            these samples.
 
         Raises:
-            ValueError: If ``pool`` is empty, or if every row in it is excluded
-                or past the last row, unless the sampler has pinned rows.
+            ValueError: If ``pool`` is empty, or if every sample in it is
+                excluded or past the last sample, unless the sampler has pinned
+                samples.
             ValueError: If ``pool`` contains a negative index.
             ValueError: If ``size`` is negative, 0, a fraction above 1, or a
-                fraction that is rounded to 0 rows.
+                fraction that is rounded to 0 samples.
 
         Example:
             >>> import numpy as np
@@ -1049,62 +1059,63 @@ class Sampler:
         min_per_stratum: int = 1,
         random_state: int | np.random.Generator | None = None,
     ) -> tuple[np.ndarray[tuple[int], np.dtype[np.uint64]], CategoryConfig, Sampler]:
-        """Draw a number of rows for each category and return their indices.
+        """Draw a number of samples for each category and return their indices.
 
         Every key of ``category_sizes`` draws from the intervals of its
         categories, stratified as in
-        :meth:`~vassi.containers.sampling.Sampler.subsample_indices`. If fewer rows
-        are left for a key than its size, all of them are returned without an
-        error. A key without rows to draw is skipped, also without an error. The
-        result is empty if this applies to every key and the sampler does not
-        have pinned rows. Unlabeled timestamps are not drawn.
+        :meth:`~vassi.containers.sampling.Sampler.subsample_indices`. If fewer
+        samples are left for a key than its size, all of them are returned
+        without an error. A key without samples to draw is skipped, also without
+        an error. The result is empty if this applies to every key and the
+        sampler does not have pinned samples. Unlabeled timestamps are not
+        drawn.
 
         A tuple of names sets one size for several categories together.
-        ``{("a", "b"): 1000}`` draws 1000 rows in total from the timestamps of
-        both categories, and ``{"a": 500, "b": 500}`` draws 500 from each. The
-        categories of a tuple stay separate in the returned configuration. A row
-        that two keys draw is returned once.
+        ``{("a", "b"): 1000}`` draws 1000 samples in total from the timestamps
+        of both categories, and ``{"a": 500, "b": 500}`` draws 500 from each.
+        The categories of a tuple stay separate in the returned configuration. A
+        sample that two keys draw is returned once.
 
-        Every pinned row is returned, also if it is unlabeled or if
+        Every pinned sample is returned, also if it is unlabeled or if
         ``category_sizes`` does not name its category.
 
         The container has to be annotated. The returned
-        :class:`~vassi.containers.CategoryConfig` contains only the categories named
-        in ``category_sizes``, also those without a drawn row. They have the
-        same relative order as in the configuration of the container.
+        :class:`~vassi.containers.CategoryConfig` contains only the categories
+        named in ``category_sizes``, also those without a drawn sample. They
+        have the same relative order as in the configuration of the container.
 
         Args:
             category_sizes: Mapping from the name of a category, or a tuple of
                 names, to its size. A size is a count (:class:`int`) or a
-                fraction (:class:`float` in ``(0, 1]``) of the rows of the key
-                that are not excluded. A fraction is rounded to the nearest
-                number of rows, and a half is rounded up. Pinned rows count
-                toward the size of their category. If the category is in two
-                keys, they count toward the first one. For this, single names
-                come before tuples, and each of the two kinds has the order of
-                ``sorted``.
+                fraction (:class:`float` in ``(0, 1]``) of the samples of the
+                key that are not excluded. A fraction is rounded to the nearest
+                number of samples, and a half is rounded up. Pinned samples
+                count toward the size of their category. If the category is in
+                two keys, they count toward the first one. For this, single
+                names come before tuples, and each of the two kinds has the
+                order of ``sorted``.
             background: Name of the category that is the background in the
                 returned :class:`~vassi.containers.CategoryConfig`. It has to be one
                 of those named in ``category_sizes``. Defaults to ``None``,
                 which keeps the background of the container.
-            min_per_stratum: Number of rows that each key of ``category_sizes``
-                reserves for each interval of its categories. An interval with
-                fewer eligible rows reserves all of them. If the size of a key
-                is too small for all its reservations, it is split in proportion
-                to them, and some intervals may not get a row. Defaults to
-                ``1``.
+            min_per_stratum: Number of samples that each key of
+                ``category_sizes`` reserves for each interval of its categories.
+                An interval with fewer eligible samples reserves all of them. If
+                the size of a key is too small for all its reservations, it is
+                split in proportion to them, and some intervals may not get a
+                sample. Defaults to ``1``.
             random_state: An :class:`int` seed or a
                 :class:`numpy.random.Generator` for this draw only. Defaults to
                 ``None``, which uses the generator of the sampler.
 
         Returns:
             A triple ``(indices, subset_config, new_sampler)``. ``indices`` is a
-            1-D array of the drawn rows in ascending order. ``subset_config`` is
-            the :class:`~vassi.containers.CategoryConfig` of the named categories. Its
-            codes follow the order of these categories and can differ from the
-            codes in ``y`` of the container. ``new_sampler`` is a
-            :class:`~vassi.containers.sampling.Sampler` that also excludes the drawn
-            rows.
+            1-D array of the drawn samples in ascending order. ``subset_config``
+            is the :class:`~vassi.containers.CategoryConfig` of the named
+            categories. Its codes follow the order of these categories and can
+            differ from the codes in ``y`` of the container. ``new_sampler`` is
+            a :class:`~vassi.containers.sampling.Sampler` that also excludes the
+            drawn samples.
 
         Raises:
             ValueError: If the container is not annotated, or if it does not
@@ -1114,8 +1125,8 @@ class Sampler:
                 container if you do not pass ``background``. Give the background
                 a size in ``category_sizes``.
             ValueError: If a size is negative, 0, a fraction above 1, or a
-                fraction that is rounded to 0 rows. The size of a key without
-                rows to draw is not checked.
+                fraction that is rounded to 0 samples. The size of a key without
+                samples to draw is not checked.
 
         Example:
             >>> from vassi.containers.sampling import Sampler
@@ -1138,31 +1149,32 @@ class Sampler:
         min_per_stratum: int = 1,
         random_state: int | np.random.Generator | None = None,
     ) -> tuple[np.ndarray[tuple[int, int], np.dtype[np.float64]], Sampler]:
-        """Draw rows from all intervals and compute their features.
+        """Draw samples from all intervals and compute their features.
 
-        The rows are those that
-        :meth:`~vassi.containers.sampling.Sampler.subsample_indices` draws with the
-        same arguments. Their features are computed with ``extractor``.
+        The method draws the same samples as
+        :meth:`~vassi.containers.sampling.Sampler.subsample_indices` with the
+        same arguments, and computes their features with ``extractor``.
 
         Unlabeled timestamps are drawn like any other. To draw only labeled
         ones, pass ``np.flatnonzero(container.labeled)`` as the ``pool`` of
         :meth:`~vassi.containers.sampling.Sampler.sample_from`.
 
         Args:
-            size: Number of rows, either as a count (:class:`int`) or as a
-                fraction (:class:`float` in ``(0, 1]``) of the rows that are not
-                excluded. Pinned rows count toward the size. A fraction is
-                rounded to the nearest number of rows, and a half is rounded up.
-                If the count is larger than the number of rows that are not
-                excluded, all of them are returned without an error.
+            size: Number of samples, either as a count (:class:`int`) or as a
+                fraction (:class:`float` in ``(0, 1]``) of the samples that are
+                not excluded. Pinned samples count toward the size. A fraction
+                is rounded to the nearest number of samples, and a half is
+                rounded up. If the count is larger than the number of samples
+                that are not excluded, all of them are returned without an
+                error.
             extractor: The :term:`extractor <Extractor>` that computes the
                 features, for example a
                 :class:`~vassi.containers.sampling.KernelExtractor`. Its sources have
                 to fit the container of the sampler.
-            min_per_stratum: Number of rows to reserve for each interval. An
-                interval with fewer eligible rows reserves all of them. If the
-                size is too small for all reservations, it is split in
-                proportion to them, and some intervals may not get a row.
+            min_per_stratum: Number of samples to reserve for each interval. An
+                interval with fewer eligible samples reserves all of them. If
+                the size is too small for all reservations, it is split in
+                proportion to them, and some intervals may not get a sample.
                 Defaults to ``1``.
             random_state: An :class:`int` seed or a
                 :class:`numpy.random.Generator` for this draw only. Defaults to
@@ -1171,17 +1183,18 @@ class Sampler:
         Returns:
             A pair ``(X, new_sampler)``. ``X`` is a
             :class:`np.float64 <numpy.float64>` array of shape
-            ``(n_rows, num_features)``. Its rows are in ascending order of their
-            index, as in the result of
-            :meth:`~vassi.containers.sampling.Sampler.subsample_indices` for the same
-            call. ``new_sampler`` is a :class:`~vassi.containers.sampling.Sampler`
-            that also excludes the drawn rows.
+            ``(n_samples, num_features)``. The samples are in ascending order of
+            their index, as in the result of
+            :meth:`~vassi.containers.sampling.Sampler.subsample_indices` for the
+            same call. ``new_sampler`` is a
+            :class:`~vassi.containers.sampling.Sampler` that also excludes the
+            drawn samples.
 
         Raises:
-            ValueError: If all rows of the container are excluded, or if it does
-                not have any.
+            ValueError: If all samples of the container are excluded, or if it
+                does not have any.
             ValueError: If ``size`` is negative, 0, a fraction above 1, or a
-                fraction that is rounded to 0 rows.
+                fraction that is rounded to 0 samples.
             ValueError: If a source of the extractor does not fit the container.
             KeyError: If a column of the extractor does not exist in the
                 trajectories.
@@ -1212,36 +1225,37 @@ class Sampler:
         min_per_stratum: int = 1,
         random_state: int | np.random.Generator | None = None,
     ) -> tuple[np.ndarray[tuple[int, int], np.dtype[np.float64]], Sampler]:
-        """Draw from the given rows and compute the features of the drawn ones.
+        """Draw from the given samples and compute the features of the drawn ones.
 
-        The rows are those that
-        :meth:`~vassi.containers.sampling.Sampler.subsample_indices_from` draws with
-        the same arguments. Their features are computed with ``extractor``.
-        Indices in ``pool`` that are past the last row or already excluded are
-        ignored without an error. To draw from the rows with a given behavior or
-        neighbor rank, pass the indices that
-        :meth:`~vassi.containers.sampling.Sampler.where` returns. With ``size=1.0``
-        and without excluded or pinned rows, the result has the features of
-        every row in ``pool``.
+        The method draws the same samples as
+        :meth:`~vassi.containers.sampling.Sampler.subsample_indices_from` with
+        the same arguments, and computes their features with ``extractor``.
+        Indices in ``pool`` that are past the last sample or already excluded
+        are ignored without an error. To draw from the samples with a given
+        behavior or neighbor rank, pass the indices that
+        :meth:`~vassi.containers.sampling.Sampler.where` returns. With
+        ``size=1.0`` and without excluded or pinned samples, the result has the
+        features of every sample in ``pool``.
 
         Args:
-            pool: 1-D array of the row indices to draw from, signed or unsigned
-                64-bit integers. List each row once. With repeated rows, the
-                draw can return fewer rows than ``size``.
-            size: Number of rows, either as a count (:class:`int`) or as a
-                fraction (:class:`float` in ``(0, 1]``) of the eligible rows of
-                ``pool`` and the pinned ones together. Pinned rows count toward
-                the size. A fraction is rounded to the nearest number of rows,
-                and a half is rounded up. If the count is larger than the number
-                of these rows, all of them are returned without an error.
+            pool: 1-D array of the sample indices to draw from, signed or
+                unsigned 64-bit integers. List each sample once. With repeated
+                samples, the draw can return fewer samples than ``size``.
+            size: Number of samples, either as a count (:class:`int`) or as a
+                fraction (:class:`float` in ``(0, 1]``) of the eligible samples
+                of ``pool`` and the pinned ones together. Pinned samples count
+                toward the size. A fraction is rounded to the nearest number of
+                samples, and a half is rounded up. If the count is larger than
+                the number of these samples, all of them are returned without an
+                error.
             extractor: The :term:`extractor <Extractor>` that computes the
                 features, for example a
                 :class:`~vassi.containers.sampling.KernelExtractor`. Its sources have
                 to fit the container of the sampler.
-            min_per_stratum: Number of rows to reserve for each interval. An
-                interval with fewer eligible rows reserves all of them. If the
-                size is too small for all reservations, it is split in
-                proportion to them, and some intervals may not get a row.
+            min_per_stratum: Number of samples to reserve for each interval. An
+                interval with fewer eligible samples reserves all of them. If
+                the size is too small for all reservations, it is split in
+                proportion to them, and some intervals may not get a sample.
                 Defaults to ``1``.
             random_state: An :class:`int` seed or a
                 :class:`numpy.random.Generator` for this draw only. Defaults to
@@ -1250,20 +1264,22 @@ class Sampler:
         Returns:
             A pair ``(X, new_sampler)``. ``X`` is a
             :class:`np.float64 <numpy.float64>` array of shape
-            ``(n_rows, num_features)``. Its rows are in ascending order of their
-            index, as in the result of
-            :meth:`~vassi.containers.sampling.Sampler.subsample_indices_from` for the
-            same call. They include the rows that are pinned with
-            :meth:`~vassi.containers.sampling.Sampler.with_pinned`, also those outside
-            ``pool``. ``new_sampler`` is a :class:`~vassi.containers.sampling.Sampler`
-            that also excludes all these rows.
+            ``(n_samples, num_features)``. The samples are in ascending order of
+            their index, as in the result of
+            :meth:`~vassi.containers.sampling.Sampler.subsample_indices_from`
+            for the same call. They include the samples that are pinned with
+            :meth:`~vassi.containers.sampling.Sampler.with_pinned`, also those
+            outside ``pool``. ``new_sampler`` is a
+            :class:`~vassi.containers.sampling.Sampler` that also excludes all
+            these samples.
 
         Raises:
-            ValueError: If ``pool`` is empty, or if every row in it is excluded
-                or past the last row, unless the sampler has pinned rows.
+            ValueError: If ``pool`` is empty, or if every sample in it is
+                excluded or past the last sample, unless the sampler has pinned
+                samples.
             ValueError: If ``pool`` contains a negative index.
             ValueError: If ``size`` is negative, 0, a fraction above 1, or a
-                fraction that is rounded to 0 rows.
+                fraction that is rounded to 0 samples.
             ValueError: If a source of the extractor does not fit the container.
             KeyError: If a column of the extractor does not exist in the
                 trajectories.
@@ -1302,33 +1318,33 @@ class Sampler:
         ],
         Sampler,
     ]:
-        """Draw a number of rows for each category and return their features and labels.
+        """Draw a number of samples per category and return their features and labels.
 
-        The rows are those that
+        The method draws the same samples as
         :meth:`~vassi.containers.sampling.Sampler.subsample_indices_by_categories`
-        draws with the same arguments. Their features are computed with
-        ``extractor``. If fewer rows are left for a key of ``category_sizes``
-        than its size, all of them are returned without an error. A key without
-        rows to draw is skipped, also without an error. The result is empty if
-        this applies to every key and the sampler does not have pinned rows.
-        Unlabeled timestamps are not drawn.
+        with the same arguments, and computes their features with ``extractor``.
+        If fewer samples are left for a key of ``category_sizes`` than its size,
+        all of them are returned without an error. A key without samples to draw
+        is skipped, also without an error. The result is empty if this applies
+        to every key and the sampler does not have pinned samples. Unlabeled
+        timestamps are not drawn.
 
         A tuple of names sets one size for several categories together.
-        ``{("a", "b"): 1000}`` draws 1000 rows in total from the timestamps of
-        both categories, and ``{"a": 500, "b": 500}`` draws 500 from each. The
-        categories of a tuple stay separate in ``y`` and ``subset_config``. A
-        row that two keys draw is returned once.
+        ``{("a", "b"): 1000}`` draws 1000 samples in total from the timestamps
+        of both categories, and ``{"a": 500, "b": 500}`` draws 500 from each.
+        The categories of a tuple stay separate in ``y`` and ``subset_config``.
+        A sample that two keys draw is returned once.
 
         Args:
             category_sizes: Mapping from the name of a category, or a tuple of
                 names, to its size. A size is a count (:class:`int`) or a
-                fraction (:class:`float` in ``(0, 1]``) of the rows of the key
-                that are not excluded. A fraction is rounded to the nearest
-                number of rows, and a half is rounded up. Pinned rows count
-                toward the size of their category. If the category is in two
-                keys, they count toward the first one. For this, single names
-                come before tuples, and each of the two kinds has the order of
-                ``sorted``.
+                fraction (:class:`float` in ``(0, 1]``) of the samples of the
+                key that are not excluded. A fraction is rounded to the nearest
+                number of samples, and a half is rounded up. Pinned samples
+                count toward the size of their category. If the category is in
+                two keys, they count toward the first one. For this, single
+                names come before tuples, and each of the two kinds has the
+                order of ``sorted``.
             extractor: The :term:`extractor <Extractor>` that computes the
                 features, for example a
                 :class:`~vassi.containers.sampling.KernelExtractor`. Its sources have
@@ -1337,12 +1353,12 @@ class Sampler:
                 returned :class:`~vassi.containers.CategoryConfig`. It has to be one
                 of those named in ``category_sizes``. Defaults to ``None``,
                 which keeps the background of the container.
-            min_per_stratum: Number of rows that each key of ``category_sizes``
-                reserves for each interval of its categories. An interval with
-                fewer eligible rows reserves all of them. If the size of a key
-                is too small for all its reservations, it is split in proportion
-                to them, and some intervals may not get a row. Defaults to
-                ``1``.
+            min_per_stratum: Number of samples that each key of
+                ``category_sizes`` reserves for each interval of its categories.
+                An interval with fewer eligible samples reserves all of them. If
+                the size of a key is too small for all its reservations, it is
+                split in proportion to them, and some intervals may not get a
+                sample. Defaults to ``1``.
             random_state: An :class:`int` seed or a
                 :class:`numpy.random.Generator` for this draw only. Defaults to
                 ``None``, which uses the generator of the sampler.
@@ -1350,33 +1366,34 @@ class Sampler:
         Returns:
             A pair ``((X, y, subset_config), new_sampler)``. ``X`` is a
             :class:`np.float64 <numpy.float64>` array of shape
-            ``(n_rows, num_features)``, and ``y`` is a 1-D
+            ``(n_samples, num_features)``, and ``y`` is a 1-D
             :class:`np.uint8 <numpy.uint8>` array with the category code of each
-            row. ``subset_config`` is the :class:`~vassi.containers.CategoryConfig` of
-            these codes. It contains only the categories named in
-            ``category_sizes``, also those without a drawn row, in the same
-            relative order as in the configuration of the container. The codes
-            follow this order and can differ from those in ``y`` of the
-            container. The rows of ``X`` and ``y`` are in ascending order of
-            their index, as in the result of
+            sample. ``subset_config`` is the
+            :class:`~vassi.containers.CategoryConfig` of these codes. It
+            contains only the categories named in ``category_sizes``, also those
+            without a drawn sample, in the same relative order as in the
+            configuration of the container. The codes follow this order and can
+            differ from those in ``y`` of the container. The samples in ``X``
+            and ``y`` are in ascending order of their index, as in the result of
             :meth:`~vassi.containers.sampling.Sampler.subsample_indices_by_categories`
             for the same call. ``new_sampler`` is a
-            :class:`~vassi.containers.sampling.Sampler` that also excludes the drawn
-            rows.
+            :class:`~vassi.containers.sampling.Sampler` that also excludes the
+            drawn samples.
 
         Raises:
             ValueError: If the container is not annotated, if it does not have a
                 category with a given name, or if a source of the extractor does
                 not fit the container.
-            ValueError: If a pinned row is unlabeled, or if ``category_sizes``
-                does not name its category. Every returned row has a label.
+            ValueError: If a pinned sample is unlabeled, or if
+                ``category_sizes`` does not name its category. Every returned
+                sample has a label.
             ValueError: If the background is not one of the categories named in
                 ``category_sizes``. This also applies to the background of the
                 container if you do not pass ``background``. Give the background
                 a size in ``category_sizes``.
             ValueError: If a size is negative, 0, a fraction above 1, or a
-                fraction that is rounded to 0 rows. The size of a key without
-                rows to draw is not checked.
+                fraction that is rounded to 0 samples. The size of a key without
+                samples to draw is not checked.
             KeyError: If a column of the extractor does not exist in the
                 trajectories.
             TypeError: If a column of the extractor does not have the element
@@ -1411,18 +1428,18 @@ class Sampler:
         np.ndarray[tuple[int], np.dtype[np.uint64]],
         DistanceMatrix | dict[int | str, DistanceMatrix] | None,
     ]:
-        """Return the rows of dyads that have a given behavior or neighbor rank.
+        """Return the samples of dyads that have a given behavior or neighbor rank.
 
-        The container has to consist of annotated dyads. A row is returned if it
-        passes every filter that you set and is not excluded. Without a filter,
-        all rows that are not excluded are returned.
+        The container has to consist of annotated dyads. A sample is returned if
+        it passes every filter that you set and is not excluded. Without a
+        filter, all samples that are not excluded are returned.
 
-        This method does not draw. The same call returns the same rows again,
-        and the generator, the excluded rows and the pinned rows of the sampler
-        do not change. To draw from the result, pass the indices to
+        This method does not draw. The same call returns the same samples again,
+        and the generator, the excluded samples and the pinned samples of the
+        sampler do not change. To draw from the result, pass the indices to
         :meth:`~vassi.containers.sampling.Sampler.subsample_indices_from`, or to
-        :meth:`~vassi.containers.sampling.Sampler.sample_from` for the features of the
-        rows.
+        :meth:`~vassi.containers.sampling.Sampler.sample_from` for the features
+        of the samples.
 
         Args:
             category: The categories to keep, in a
@@ -1469,9 +1486,10 @@ class Sampler:
 
         Returns:
             A pair ``(indices, dm)``. ``indices`` is a 1-D array of all matching
-            rows that are not excluded, in ascending order. ``dm`` contains the
-            distances if ``neighbor_rank`` is set, and is ``None`` otherwise. It
-            is a :class:`~vassi.containers.sampling.DistanceMatrix` for a group and a
+            samples that are not excluded, in ascending order. ``dm`` contains
+            the distances if ``neighbor_rank`` is set, and is ``None``
+            otherwise. It is a
+            :class:`~vassi.containers.sampling.DistanceMatrix` for a group and a
             mapping from group id to matrix for a dataset. For a group whose
             dyads do not have any shared timestamps, ``dm`` is ``None``, and the
             mapping of a dataset leaves such a group out. This method does not
@@ -1533,44 +1551,45 @@ class Sampler:
         how many of them to draw for each neighbor rank of the recipient, for
         example more for the nearest neighbor of the actor.
 
-        For each key of ``size_per_rank``, the method draws from the rows that
-        :meth:`~vassi.containers.sampling.Sampler.where` returns for the ranks of the
-        key, with ``not_directed_at_recipient=True`` and an
-        :class:`~vassi.containers.scoping.interaction_scope.AnyDyad` of all categories
-        except the background. The draw is stratified as in
-        :meth:`~vassi.containers.sampling.Sampler.subsample_indices_from`. Unlabeled
-        timestamps are left out.
+        For each key of ``size_per_rank``, the method draws from the samples
+        that :meth:`~vassi.containers.sampling.Sampler.where` returns for the
+        ranks of the key, with ``not_directed_at_recipient=True`` and an
+        :class:`~vassi.containers.scoping.interaction_scope.AnyDyad` of all
+        categories except the background. The draw is stratified as in
+        :meth:`~vassi.containers.sampling.Sampler.subsample_indices_from`.
+        Unlabeled timestamps are left out.
 
-        To get the features of the drawn rows together with rows of other
+        To get the features of the drawn samples together with samples of other
         categories, pin them with
-        :meth:`~vassi.containers.sampling.Sampler.with_pinned` on the sampler from
-        which you drew them, and call
-        :meth:`~vassi.containers.sampling.Sampler.sample_by_categories`. There they
-        count toward the size of the background. The returned sampler excludes
-        the drawn rows and cannot pin them.
+        :meth:`~vassi.containers.sampling.Sampler.with_pinned` on the sampler
+        from which you drew them, and call
+        :meth:`~vassi.containers.sampling.Sampler.sample_by_categories`. There
+        they count toward the size of the background. The returned sampler
+        excludes the drawn samples and cannot pin them.
 
-        Every pinned row is returned. It counts toward the size of the first
-        key, in ascending order, whose timestamps include it. A pinned row that
-        does not belong to any key is returned in addition to the sizes.
+        Every pinned sample is returned. It counts toward the size of the first
+        key, in ascending order, whose timestamps include it. A pinned sample
+        that does not belong to any key is returned in addition to the sizes.
 
         Args:
             size_per_rank: Mapping from a rank (:class:`int`) or a tuple of
                 ranks to a size. A size is a count (:class:`int`) or a fraction
-                (:class:`float` in ``(0, 1]``) of the rows of the key that are
-                not excluded. Pinned rows of the key count toward its size. A
-                fraction is rounded to the nearest number of rows, and a half is
-                rounded up. If the count is larger than the number of these
-                rows, all of them are returned without an error. A row that two
-                keys draw is returned once. An empty mapping does not draw any
-                rows and keeps the :attr:`~vassi.containers.sampling.Sampler.pinned`
-                rows for a later draw.
+                (:class:`float` in ``(0, 1]``) of the samples of the key that
+                are not excluded. Pinned samples of the key count toward its
+                size. A fraction is rounded to the nearest number of samples,
+                and a half is rounded up. If the count is larger than the number
+                of these samples, all of them are returned without an error. A
+                sample that two keys draw is returned once. An empty mapping
+                does not draw any samples and keeps the
+                :attr:`~vassi.containers.sampling.Sampler.pinned` samples for a
+                later draw.
             keypoint_key: Name of the keypoint column for the distances.
-            min_per_stratum: Number of rows that each key of ``size_per_rank``
-                reserves for each interval with timestamps at its ranks. An
-                interval with fewer eligible rows reserves all of them. If the
-                size of a key is too small for all its reservations, it is split
-                in proportion to them, and some intervals may not get a row.
-                Defaults to ``1``.
+            min_per_stratum: Number of samples that each key of
+                ``size_per_rank`` reserves for each interval with timestamps at
+                its ranks. An interval with fewer eligible samples reserves all
+                of them. If the size of a key is too small for all its
+                reservations, it is split in proportion to them, and some
+                intervals may not get a sample. Defaults to ``1``.
             dm: Distances to use in this call instead of those of
                 ``keypoint_key``. Pass a
                 :class:`~vassi.containers.sampling.DistanceMatrix` for a group and a
@@ -1589,24 +1608,25 @@ class Sampler:
 
         Returns:
             A triple ``(indices, dm, new_sampler)``. ``indices`` is a 1-D array
-            of the drawn rows in ascending order. ``dm`` contains the distances,
-            as a :class:`~vassi.containers.sampling.DistanceMatrix` for a group and as
-            a mapping from group id to matrix for a dataset. The mapping leaves
-            out a group whose dyads do not have any shared timestamps.
-            ``new_sampler`` is a :class:`~vassi.containers.sampling.Sampler` that also
-            excludes the returned rows and does not pin any.
+            of the drawn samples in ascending order. ``dm`` contains the
+            distances, as a :class:`~vassi.containers.sampling.DistanceMatrix`
+            for a group and as a mapping from group id to matrix for a dataset.
+            The mapping leaves out a group whose dyads do not have any shared
+            timestamps. ``new_sampler`` is a
+            :class:`~vassi.containers.sampling.Sampler` that also excludes the
+            returned samples and does not pin any.
 
         Raises:
             ValueError: If the container does not consist of annotated dyads, or
                 if the column ``keypoint_key`` does not have float values of
                 shape ``(N, 2)``.
             ValueError: If a key contains a rank below ``-1``.
-            ValueError: If a key does not have an eligible row, unless the
-                sampler has pinned rows.
+            ValueError: If a key does not have an eligible sample, unless the
+                sampler has pinned samples.
             ValueError: If the container is a group whose dyads do not have any
                 shared timestamps.
             ValueError: If a size is negative, 0, a fraction above 1, or a
-                fraction that is rounded to 0 rows.
+                fraction that is rounded to 0 samples.
             ValueError: If ``dm`` has a group id that the element type of the
                 dataset's group ids does not list.
             ValueError: If the ids of the individuals in ``dm`` have another
@@ -1633,9 +1653,9 @@ class Sampler:
 
         Note:
             A tuple of ranks sets one size for several ranks together.
-            ``{(0, 1): 1000}`` draws 1000 rows in total from the timestamps at
-            which the recipient has rank 0 or 1, and ``{0: 500, 1: 500}`` draws
-            500 from each rank.
+            ``{(0, 1): 1000}`` draws 1000 samples in total from the timestamps
+            at which the recipient has rank 0 or 1, and ``{0: 500, 1: 500}``
+            draws 500 from each rank.
         """
         ...
 

@@ -16,7 +16,7 @@ class WindowAggregator:
     ``(timestamps, features, dimensionality)``. Each :term:`feature <Feature>`,
     a named scalar or vector value, is summarized over the
     :term:`window <Window>`, an odd number of :term:`timestamps <Timestamp>`
-    (time indices of the series) centered on the one that is computed.
+    (time indices of the series) centered on the current one.
 
     An aggregation is a statistic such as the mean, and a slice is a part of
     the window. Without slices, each aggregation is computed over the whole
@@ -355,9 +355,9 @@ def sliding_metric(
 
     The statistic is computed over the :term:`window <Window>`, an odd number
     of :term:`timestamps <Timestamp>` (time indices of the series) centered on
-    the one that is computed. ``NaN`` values are left out, and a window that
-    contains only ``NaN`` gives ``NaN``. At the start and the end of the
-    series, the window is cut to the timestamps that exist. Use
+    the current one. ``NaN`` values are left out, and a window that contains
+    only ``NaN`` gives ``NaN``. At the start and the end of the series, the
+    window is cut to the timestamps that exist. Use
     :class:`~vassi.postural_features.window.WindowAggregator` for several
     aggregations, for slices of the window, or for an array with several
     :term:`features <Feature>` (named scalar or vector values).
@@ -419,7 +419,7 @@ class WindowedKernel(BaseKernel):
     :term:`features <Feature>`, named scalar or vector values, and then their
     statistics over the :term:`window <Window>`, an odd number of
     :term:`timestamps <Timestamp>` (time indices of the series) centered on the
-    one that is computed. Otherwise you can use it like a
+    current one. Otherwise you can use it like a
     :class:`~vassi.postural_features.kernel.Kernel`. Both have the base class
     :class:`~vassi.postural_features.kernel.BaseKernel`.
 

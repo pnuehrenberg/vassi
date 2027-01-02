@@ -169,7 +169,7 @@ def per_trial_seed(int_seed: int, rank: int, worker_idx: int, trial_number: int)
     Note:
         The trials of one worker all have different seeds. Two trials of
         different workers can have the same seed, and then the same folds and
-        training rows. This is rare. Among ``n`` trials, about
+        training samples. This is rare. Among ``n`` trials, about
         ``n**2 / 2**33`` pairs have the same seed. For 1,000 trials, this
         number is about 0.0001.
     """

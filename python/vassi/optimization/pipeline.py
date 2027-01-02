@@ -16,7 +16,7 @@ the postprocessing of the probabilities of one category. It can contain a
 parameters of the whole pipeline. Write a subclass of it to add the parameters
 of your classifier.
 
-A search samples these parameters between the bounds in
+A search chooses the values of these parameters between the bounds in
 :data:`~vassi.optimization.PARAM_DEFAULTS`. To widen or narrow the search,
 assign other bounds before it starts.
 :data:`~vassi.optimization.AGGREGATOR_PRESETS` contains the lists of
@@ -76,7 +76,7 @@ class _IntRange:
 
 @dataclass
 class _FloatRange:
-    """Floats from ``min`` to ``max``, sampled on a linear scale."""
+    """Floats from ``min`` to ``max``, chosen on a linear scale."""
 
     min: float
     max: float
@@ -156,7 +156,7 @@ PARAM_DEFAULTS: _ParamDefaults = _ParamDefaults(
         balance_exponent=_FloatRange(min=0.0, max=1.0),
     ),
 )
-"""Bounds between which a search samples the built-in parameter sets.
+"""Bounds between which a search chooses the values in the built-in parameter sets.
 
 To widen or narrow the search, assign other values before it starts::
 
@@ -218,7 +218,7 @@ class ParamsFeatureAggregator(Params):
     computes, for example, the mean of each feature over a
     :term:`window <Window>` of timestamps around every timestamp.
 
-    A search samples these parameters between the bounds in
+    A search chooses the values of these parameters between the bounds in
     ``PARAM_DEFAULTS.aggregator``. By default, the window size is an odd number
     from 11 to 61, and the number of slices is 1, 3, 5 or 7.
 
@@ -255,7 +255,7 @@ class ParamsFeatureAggregator(Params):
     @override
     @classmethod
     def define(cls, space: ParameterSpace) -> None:
-        """Sample the preset, the window size and the number of slices."""
+        """Choose the preset, the window size and the number of slices."""
         agg = PARAM_DEFAULTS.aggregator
         _ = space.suggest_categorical("aggregator_preset", agg.preset_choices)
         _suggest_window(
@@ -280,10 +280,10 @@ class ParamsQuantileRangeFilter(Params):
     different sizes. :func:`~vassi.optimization.make_category_smoother` clips
     each probability to this range before any smoothing.
 
-    A search samples these parameters between the bounds in
+    A search chooses the values of these parameters between the bounds in
     ``PARAM_DEFAULTS.postprocess``. By default, both window sizes are odd
     numbers from 3 to 91, and both quantile levels are in ``[0.0, 1.0]``. The
-    lower level is sampled first, and the range for the upper level starts at
+    lower level is chosen first, and the range for the upper level starts at
     it.
 
     The levels are checked whenever an instance is created, also with stored
@@ -326,7 +326,7 @@ class ParamsQuantileRangeFilter(Params):
         smaller one, and the probability is clipped to the range from it to the
         bound for ``lower``. Where the two bounds are equal, the probability is
         replaced by their value. With equal window sizes, the bounds do not
-        cross at any level. A search samples the two sizes independently, and
+        cross at any level. A search chooses the two sizes independently, and
         they are equal only by chance. To make them equal, create the parameter
         set yourself or override :meth:`~vassi.optimization.Params.define`.
     """
@@ -356,7 +356,7 @@ class ParamsQuantileRangeFilter(Params):
     @override
     @classmethod
     def define(cls, space: ParameterSpace) -> None:
-        """Sample the window sizes and the quantile levels of both bounds."""
+        """Choose the window sizes and the quantile levels of both bounds."""
         post = PARAM_DEFAULTS.postprocess
         for name in ("window_size_lower", "window_size_upper"):
             _suggest_window(
@@ -377,7 +377,7 @@ class ParamsSmoothing(Params):
     :func:`~vassi.optimization.make_category_smoother` replaces each probability
     by the mean or the median over a window around the timestamp. If the
     probabilities are also clipped, the smoothing comes after the clipping. A
-    search samples the window size between the bounds in
+    search chooses the window size between the bounds in
     ``PARAM_DEFAULTS.postprocess``, by default an odd number from 3 to 91.
 
     Attributes:
@@ -402,7 +402,7 @@ class ParamsSmoothing(Params):
     @override
     @classmethod
     def define(cls, space: ParameterSpace) -> None:
-        """Sample the aggregation and the window size."""
+        """Choose the aggregation and the window size."""
         post = PARAM_DEFAULTS.postprocess
         _ = space.suggest_categorical("sliding_metric", ["mean", "median"])
         _suggest_window(
@@ -422,7 +422,7 @@ class ParamsCategoryOutput(Params):
     :func:`~vassi.optimization.default_category_postprocessing` reads one such
     parameter set per category.
 
-    A search samples the switches in the order of the stages. It samples the
+    A search sets the switches in the order of the stages. It chooses the
     parameters of a stage only if its switch is on, and leaves the field
     ``None`` otherwise. Each switch opens a branch of the search space, which
     contains the stages after it too. The size of the smoothing window after a
@@ -517,7 +517,7 @@ class ParamsCategoryOutput(Params):
     @override
     @classmethod
     def define(cls, space: ParameterSpace) -> None:
-        """Sample the three switches and the parameters of each stage that is on."""
+        """Set the three switches and choose the parameters of each stage that is on."""
         use_qrf = space.suggest_bool("use_quantile_range_filter")
         with use_qrf.choice() as subspace:
             if use_qrf:
@@ -548,15 +548,16 @@ class ParamsCategoryOutput(Params):
 class ParamsCategorySampling(Params):
     """Parameter for the fraction of samples to draw from one category.
 
-    A search samples one fraction per category between the bounds in
+    A search chooses one fraction per category between the bounds in
     ``PARAM_DEFAULTS.sampling.fraction``, by default 0.1 and 1.0.
     :func:`~vassi.optimization.category_sampling_fractions` does this for
     several categories and returns a mapping. Pass the mapping to
     :meth:`~vassi.containers.sampling.Sampler.sample_by_categories`, which reads
-    a float as a fraction of the available samples of a category. The same range
-    of fractions can be used for rare and for frequent categories, even if their
-    numbers of samples differ by orders of magnitude. To also limit the number
-    of samples per category, convert the mapping with
+    a float as a fraction of the available :term:`samples <Sample>` of a
+    category. A sample is one timestamp of an individual or a dyad. The same
+    range of fractions can be used for rare and for frequent categories, even if
+    their numbers of samples differ by orders of magnitude. To also limit the
+    number of samples per category, convert the mapping with
     :func:`~vassi.optimization.category_sampling_counts`.
 
     Attributes:
@@ -575,7 +576,7 @@ class ParamsCategorySampling(Params):
     @override
     @classmethod
     def define(cls, space: ParameterSpace) -> None:
-        """Sample the fraction."""
+        """Choose the fraction."""
         fraction = PARAM_DEFAULTS.sampling.fraction
         _ = space.suggest_float("subsample_fraction", fraction.min, fraction.max)
 
@@ -586,7 +587,7 @@ class ParamsCategorySampling(Params):
         *,
         upper: float | None = None,
     ) -> Self:
-        """Sample the fraction from a range with a lower maximum.
+        """Choose the fraction from a range with a lower maximum.
 
         ``upper`` replaces the maximum in ``PARAM_DEFAULTS.sampling.fraction``
         for this call. The minimum stays the same, unless ``upper`` is below it.
@@ -599,7 +600,8 @@ class ParamsCategorySampling(Params):
         if there is one.
 
         Args:
-            space: The space to sample in, usually a sub-space for the category.
+            space: The space that provides the fraction, usually a sub-space for
+                the category.
             upper: Maximum of the fraction. Defaults to ``None``, which keeps
                 the default maximum of 1.0. A value above the default maximum
                 has the same effect, for example ``max_count / available`` for a
@@ -608,7 +610,7 @@ class ParamsCategorySampling(Params):
                 ``upper``.
 
         Returns:
-            An instance with the sampled fraction.
+            An instance with the chosen fraction.
 
         Raises:
             ValueError: If ``upper`` is zero, negative or ``nan``.
@@ -649,7 +651,8 @@ class ParamsWeighting(Params):
     a training and a test side) and fits the model of the fold with the returned
     weights.
 
-    The weight of a sample is the balanced weight of its category from
+    The weight of a :term:`sample <Sample>`, one timestamp of an individual or a
+    dyad, is the balanced weight of its category from
     :func:`~vassi.containers.scoring.compute_balanced_weights`, raised to the
     power of ``balance_exponent``. With an exponent of 1.0, every category has
     the same total weight, as with ``balance_sample_weights=True``. With 0.0,
@@ -663,7 +666,7 @@ class ParamsWeighting(Params):
 
     Attributes:
         balance_exponent: Exponent for the balanced weight of each sample. A
-            search samples it between the bounds in
+            search chooses it between the bounds in
             ``PARAM_DEFAULTS.weighting.balance_exponent``, by default 0.0 and
             1.0. If you create an instance yourself, you can use a value above
             1.0. The categories with the fewest samples in the draw then have
@@ -702,7 +705,7 @@ class ParamsWeighting(Params):
     @override
     @classmethod
     def define(cls, space: ParameterSpace) -> None:
-        """Sample the exponent."""
+        """Choose the exponent."""
         exponent = PARAM_DEFAULTS.weighting.balance_exponent
         _ = space.suggest_float("balance_exponent", exponent.min, exponent.max)
 
@@ -749,10 +752,10 @@ class ParamsPipeline(Params, ABC):
     """Abstract base class for the parameters of a whole pipeline.
 
     Write a subclass, add the fields that your classifier needs, and implement
-    :meth:`~vassi.optimization.Params.define` to sample them. Every subclass has
-    the fields below. ``params_feature_aggregator``, ``params_classifier`` and
-    ``params_category_output`` contain other parameter sets. Set them in
-    :meth:`~vassi.optimization.Params.define` with
+    :meth:`~vassi.optimization.Params.define` to choose their values. Every
+    subclass has the fields below. ``params_feature_aggregator``,
+    ``params_classifier`` and ``params_category_output`` contain other parameter
+    sets. Set them in :meth:`~vassi.optimization.Params.define` with
     :meth:`~vassi.optimization.ParameterSpace.assign`, which accepts a nested
     parameter set or a mapping by category. The documentation of
     :class:`~vassi.optimization.KFoldExperiment` lists the parts of a trial that
