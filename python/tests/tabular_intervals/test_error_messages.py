@@ -130,6 +130,35 @@ class TestValuesForColumns:
             lambda: table.densify(defaults=others | {column: value}),
         )
 
+    def test_unknown_category(self, table: QuantizedIntervalTable):
+        problem = (
+            "for column 'actor': 'eve' is no category; the categories are 'ann', 'bob'"
+        )
+        assert_raises(
+            ValueError,
+            f"background value {problem}",
+            lambda: table.aggregate(0, background=("actor", "eve")),
+        )
+        assert_raises(
+            ValueError,
+            f"default {problem}",
+            lambda: table.densify(defaults={"actor": "eve"}),
+        )
+
+    def test_column_without_categories(self):
+        times = np.array([], dtype=np.int64)
+        table = QuantizedIntervalTable(times, times).with_column(
+            "actor", categorical_column([], times.astype(np.uint8))
+        )
+        assert_raises(
+            ValueError,
+            (
+                "background value for column 'actor': 'eve' is no category; "
+                "the list of categories is empty"
+            ),
+            lambda: table.aggregate(0, background=("actor", "eve")),
+        )
+
 
 class TestIntervals:
     def test_overlap(self, table: QuantizedIntervalTable):

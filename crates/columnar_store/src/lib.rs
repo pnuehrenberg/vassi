@@ -34,7 +34,8 @@ pub mod view;
 pub use categorical::CategoricalDtype;
 pub use column_slice::{ColumnSlice, ColumnSliceIter};
 pub use error::{
-    Error, MissingColumn, Result, SchemaDifference, cannot_read, cannot_write, fmt_names, fmt_shape,
+    Error, MissingColumn, Result, SchemaDifference, cannot_read, cannot_write, fmt_names,
+    fmt_shape, fmt_unknown_category,
 };
 pub use row::{OwnedCellValue, Row, RowRef};
 pub use schema::Schema;

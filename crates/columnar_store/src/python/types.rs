@@ -12,7 +12,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple, PyType};
 
 use crate::categorical::CategoricalDtype;
-use crate::error::fmt_names;
+use crate::error::fmt_unknown_category;
 use crate::types::DType;
 
 use super::convert::CategoryCode;
@@ -142,11 +142,7 @@ impl PyCategoricalDType {
     /// The code of `label`, or an error that lists the categories.
     fn code_of(&self, label: &str) -> PyResult<u8> {
         self.inner.encode(label).map_err(|_| {
-            let allowed = match self.inner.categories() {
-                [] => "the list of categories is empty".to_string(),
-                categories => format!("the categories are {}", fmt_names(categories)),
-            };
-            PyValueError::new_err(format!("'{label}' is no category; {allowed}"))
+            PyValueError::new_err(fmt_unknown_category(label, self.inner.categories()))
         })
     }
 }

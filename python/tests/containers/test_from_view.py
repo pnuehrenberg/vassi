@@ -251,6 +251,19 @@ def test_a_timestep_that_does_not_fit_names_the_individual():
         _ = Dataset.from_view(view, element_type="individual")
 
 
+@pytest.mark.parametrize("timestep", [None, 0.5])
+@pytest.mark.parametrize("timestamp", [float("nan"), float("inf"), float("-inf")])
+def test_a_timestamp_that_is_not_finite_names_the_individual(
+    timestamp: float, timestep: float | None
+):
+    view = make_track_view([(2, 5, [0.0, 0.5]), (2, 7, [timestamp])], timestep)
+    message = "individual 7: timestamps must be finite, got (NaN|-?inf)"
+    with pytest.raises(ValueError, match=f"^{message}$"):
+        _ = Group.from_view(view, element_type="individual")
+    with pytest.raises(ValueError, match=f"^group 2: {message}$"):
+        _ = Dataset.from_view(view, element_type="individual")
+
+
 # ---------------------------------------------------------------------------
 # Dataset.from_file
 # ---------------------------------------------------------------------------
@@ -514,9 +527,10 @@ def test_loading_refuses_the_scale_that_sorting_refuses(scale: float) -> None:
     )
     with pytest.raises(ValueError, match="scale"):
         _ = view.sort()
-    for container in (Group, Dataset):
-        with pytest.raises(ValueError, match="scale"):
-            _ = container.from_view(view, element_type="individual")
+    with pytest.raises(ValueError, match="^individual 1: .* scale"):
+        _ = Group.from_view(view, element_type="individual")
+    with pytest.raises(ValueError, match="^group 0: individual 1: .* scale"):
+        _ = Dataset.from_view(view, element_type="individual")
 
 
 def test_a_dyad_needs_two_individuals() -> None:

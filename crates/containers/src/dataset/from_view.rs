@@ -80,7 +80,9 @@ fn prepare_dataset_trajectories(
     let groups = buckets
         .into_iter()
         .map(|(group_id, partitions)| {
-            Ok((group_id, sort_individuals(partitions, view, &actor_dtype)?))
+            let individuals = sort_individuals(partitions, view, &actor_dtype)
+                .map_err(|error| error.in_group(written_id(&group_id, &group_dtype)))?;
+            Ok((group_id, individuals))
         })
         .collect::<Result<Vec<_>>>()?;
     let individuals = groups.iter().flat_map(|(_, individuals)| individuals);

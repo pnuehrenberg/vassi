@@ -141,7 +141,7 @@ impl<'a> TimestampSlice<'a> {
 
     /// Returns [`Error::TimestampNotFinite`] for NaN and infinity, which ascending
     /// timestamps have at their ends.
-    pub(crate) fn check_finite(&self) -> Result<()> {
+    pub fn check_finite(&self) -> Result<()> {
         match self.ends().find(|t| !t.is_finite()) {
             Some(timestamp) => Err(Error::TimestampNotFinite { timestamp }),
             None => Ok(()),

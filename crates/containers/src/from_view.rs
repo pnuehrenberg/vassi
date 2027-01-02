@@ -215,6 +215,11 @@ impl SharedTimestep {
 
 /// The rows of each individual of a group, sorted by timestamp, with the
 /// timestamp transform of the `view` that `partitions` come from.
+///
+/// # Errors
+///
+/// In `InIndividual`, `TimestampNotFinite` for NaN or an infinity, and
+/// `InvalidScale` for a transform that does not keep the order.
 pub(crate) fn sort_individuals(
     partitions: impl IntoIterator<Item = (Id, CollectionView)>,
     view: &TimestampedView<MaybeUnsorted>,
@@ -231,6 +236,7 @@ pub(crate) fn sort_individuals(
             };
             let sorted = rows
                 .sort()
+                .and_then(|sorted| sorted.timestamps().check_finite().map(|()| sorted))
                 .map_err(|error| Error::from(error).in_individual(written_id(&id, actor_dtype)))?;
             Ok((id, TrajectoryView::<MaybeIncomplete>::new(sorted)))
         })

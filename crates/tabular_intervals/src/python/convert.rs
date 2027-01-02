@@ -5,7 +5,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use columnar_store::{CollectionView, ColumnKey, DType, Scalar};
+use columnar_store::{CollectionView, ColumnKey, DType, Scalar, fmt_unknown_category};
 
 use crate::error::Error;
 use crate::types::{
@@ -137,9 +137,10 @@ fn scalar_from_python(
             dtype.name()
         )));
     };
-    let code = categories.encode(&label).map_err(|e| {
+    let code = categories.encode(&label).map_err(|_| {
         PyValueError::new_err(format!(
-            "failed to encode '{label}' for column '{key}': {e}"
+            "{argument} for column '{key}': {}",
+            fmt_unknown_category(&label, categories.categories())
         ))
     })?;
     Ok(Scalar::Categorical {

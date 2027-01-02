@@ -582,7 +582,7 @@ class TestSubsampleIndicesFromIndexDtype:
     def test_rejects_negative_int64(self, raw_dyad_group: Group) -> None:
         sampler = Sampler(raw_dyad_group, random_state=42)
         pool = np.array([-1, 0, 1], dtype=np.int64)
-        with pytest.raises(ValueError, match="negative"):
+        with pytest.raises(ValueError, match="^pool contains the negative index -1$"):
             _ = sampler.subsample_indices_from(pool, 1)
 
     def test_rejects_float64_naming_the_pool(self, raw_dyad_group: Group) -> None:

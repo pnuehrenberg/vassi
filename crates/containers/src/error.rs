@@ -3,7 +3,9 @@ use crate::split::{CoverageUnit, Proportion, SelectionMode};
 use std::fmt;
 use std::sync::Arc;
 
-use columnar_store::{ColumnKey, DType, DiscreteDType, MissingColumn, fmt_names, fmt_shape};
+use columnar_store::{
+    ColumnKey, DType, DiscreteDType, MissingColumn, fmt_names, fmt_shape, fmt_unknown_category,
+};
 
 /// All errors produced by this crate.
 #[derive(Debug)]
@@ -836,11 +838,7 @@ impl fmt::Display for Error {
                 argument,
                 label,
                 categories,
-            } => write!(
-                f,
-                "{argument}: '{label}' is no category; the categories are {}",
-                fmt_names(categories)
-            ),
+            } => write!(f, "{argument}: {}", fmt_unknown_category(label, categories)),
             Error::BackgroundNotSampled { background } => write!(
                 f,
                 "background '{background}' must be among the categories named in category_sizes"

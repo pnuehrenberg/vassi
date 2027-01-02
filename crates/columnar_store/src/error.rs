@@ -31,6 +31,15 @@ pub fn fmt_names(names: &[impl fmt::Display]) -> String {
     }
 }
 
+/// The message for a label that is not one of `categories`.
+pub fn fmt_unknown_category(label: &str, categories: &[String]) -> String {
+    let allowed = match categories {
+        [] => "the list of categories is empty".to_string(),
+        _ => format!("the categories are {}", fmt_names(categories)),
+    };
+    format!("'{label}' is no category; {allowed}")
+}
+
 /// The result of looking up a column by a name that is not there.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MissingColumn {

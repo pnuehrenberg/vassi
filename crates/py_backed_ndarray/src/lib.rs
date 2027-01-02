@@ -590,7 +590,7 @@ pub fn extract_indices<'py>(
         for &val in array.iter() {
             if val < 0 {
                 return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "negative index: {val}"
+                    "{parameter} contains the negative index {val}"
                 )));
             }
             result.push(val as usize);

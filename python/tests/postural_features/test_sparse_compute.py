@@ -70,7 +70,7 @@ class TestSparseCompute:
         d = distance(p.select([0]), p.select([1]), cross=False)
         kernel = d.compile()
 
-        with pytest.raises(ValueError, match="negative index"):
+        with pytest.raises(ValueError, match="^at contains the negative index -1$"):
             _ = kernel.compute(inputs, at=np.array([0, -1], dtype=np.intp))
 
     def test_with_shift(self):
